@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Aastha — Banking console</title>
+	<meta name="description" content="A double-entry core banking console: customers, accounts, transfers, and a provable trial balance.">
+	<meta name="theme-color" content="#000000">
+	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23000'/%3E%3Crect x='1' y='1' width='62' height='62' rx='13' fill='none' stroke='%23333'/%3E%3Ctext x='32' y='45' font-family='ui-monospace,Menlo,monospace' font-size='36' font-weight='500' text-anchor='middle' fill='white'%3Ea%3C/text%3E%3C/svg%3E">
+	<link rel="preload" href="/assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+	<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+	<div class="shell">
+		<aside class="sidebar">
+			<a class="brand" href="#/overview" aria-label="Aastha banking console">
+				<span class="brand-mark">a</span>
+				<span>
+					<span class="brand-name">aastha</span>
+					<span class="brand-sub">Banking console</span>
+				</span>
+			</a>
+
+			<nav aria-label="Primary">
+				<div class="nav-group">
+					<p class="nav-eyebrow">Money</p>
+					<a class="nav-link" data-route="overview" href="#/overview"><span data-icon="grid"></span>Overview</a>
+					<a class="nav-link" data-route="accounts" href="#/accounts"><span data-icon="wallet"></span>Accounts</a>
+					<a class="nav-link" data-route="transfer" href="#/transfer"><span data-icon="transfer"></span>Transfer</a>
+				</div>
+				<div class="nav-group">
+					<p class="nav-eyebrow">Books</p>
+					<a class="nav-link" data-route="customers" href="#/customers"><span data-icon="users"></span>Customers</a>
+					<a class="nav-link" data-route="ledger" href="#/ledger"><span data-icon="book"></span>General ledger</a>
+					<a class="nav-link" data-route="reports" href="#/reports"><span data-icon="chart"></span>Trial balance</a>
+				</div>
+				<div class="nav-group">
+					<p class="nav-eyebrow">Platform</p>
+					<a class="nav-link" data-route="api" href="#/api"><span data-icon="terminal"></span>API &amp; health</a>
+				</div>
+			</nav>
+
+			<div class="sidebar-foot">
+				<div class="health-chip" id="health-chip">
+					<span class="status-dot offline"></span>
+					<span id="health-label">Connecting…</span>
+				</div>
+				<button class="theme-btn" id="sign-out" type="button" hidden>
+					<span data-icon="lock"></span><span>Sign out</span>
+				</button>
+				<button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle color theme">
+					<span data-icon="sun"></span><span>Light mode</span>
+				</button>
+				<p class="sidebar-note">Double-entry ledger. Balances are derived, never stored.</p>
+			</div>
+		</aside>
+
+		<div class="main">
+			<header class="topbar">
+				<div>
+					<p class="eyebrow" id="page-crumb">Workspace</p>
+					<h1 class="page-title" id="page-title">Overview</h1>
+				</div>
+				<div class="topbar-actions">
+					<button class="btn btn-ghost btn-icon" type="button" data-action="refresh" aria-label="Refresh data" title="Refresh data">
+						<span data-icon="refresh"></span>
+					</button>
+					<a class="btn btn-primary" href="#/transfer">
+						<span data-icon="transfer"></span><span>New transfer</span>
+					</a>
+				</div>
+			</header>
+
+			<main class="view" id="view">
+				<div class="boot">
+					<div>
+						<div class="brand-mark">a</div>
+						<p>Opening the ledger console…</p>
+					</div>
+				</div>
+			</main>
+
+			<footer class="app-footer">
+				<span>Double-entry ledger <span class="sep">·</span> Spring Boot 4.2 <span class="sep">·</span> PostgreSQL</span>
+				<span>Design language: Vercel <span class="sep">·</span> Aastha 0.1</span>
+			</footer>
+		</div>
+	</div>
+
+	<div class="auth" id="auth-screen" hidden>
+		<form class="auth-card" id="auth-form" novalidate>
+			<div class="brand auth-brand">
+				<span class="brand-mark">a</span>
+				<span>
+					<span class="brand-name">aastha</span>
+					<span class="brand-sub">Banking console</span>
+				</span>
+			</div>
+			<h2 class="auth-title">Sign in</h2>
+			<p class="auth-copy">Enter the operator credentials configured on the server to open the ledger.</p>
+			<label class="field">
+				<span class="label">Username</span>
+				<input class="input" id="auth-user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+			</label>
+			<label class="field">
+				<span class="label">Password</span>
+				<input class="input" id="auth-pass" name="password" type="password" autocomplete="current-password" required>
+			</label>
+			<p class="auth-error" id="auth-error" role="alert" hidden></p>
+			<button class="btn btn-primary auth-submit" id="auth-submit" type="submit">Sign in</button>
+			<p class="auth-foot">Double-entry ledger <span class="sep">·</span> Spring Boot 4.2 <span class="sep">·</span> PostgreSQL</p>
+		</form>
+	</div>
+
+	<div id="modal-root"></div>
+	<div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+	<script src="/assets/app.js" defer></script>
+</body>
+</html>

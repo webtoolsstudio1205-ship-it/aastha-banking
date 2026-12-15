@@ -1,0 +1,29 @@
+# Render blueprint: one free Docker web service.
+# Database: create a free Neon project, then paste its connection details as DB_URL,
+# DB_USER and DB_PASSWORD when Render asks for the values below.
+services:
+  - type: web
+    name: aastha-banking
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: postgres
+      # postgresql://user:password@host/db?sslmode=require (or a jdbc:postgresql://... URL)
+      - key: DB_URL
+        sync: false
+      # Optional when the URI above already contains the credentials.
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # Operator sign-in for the console and API.
+      - key: APP_USER
+        value: operator
+      - key: APP_PASSWORD
+        sync: false

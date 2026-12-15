@@ -1,0 +1,76 @@
+package com.aastha.banking.ledger;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.UUID;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1")
+public class LedgerController {
+
+	private final LedgerService ledgerService;
+
+	private final GlAccountRepository glAccounts;
+
+	private final JournalEntryRepository entries;
+
+	public LedgerController(LedgerService ledgerService, GlAccountRepository glAccounts,
+			JournalEntryRepository entries) {
+		this.ledgerService = ledgerService;
+		this.glAccounts = glAccounts;
+		this.entries = entries;
+	}
+
+	@GetMapping("/gl/accounts")
+	public List<GlAccountView> chartOfAccounts() {
+		return this.glAccounts.findAllByOrderByCodeAsc().stream().map(GlAccountView::from).toList();
+	}
+
+	@GetMapping("/journal-entries")
+	public List<JournalEntryView> journal(@RequestParam(defaultValue = "50") int limit) {
+		int size = Math.min(Math.max(limit, 1), 200);
+		return this.entries.findAllByOrderByCreatedAtDesc(PageRequest.of(0, size)).stream()
+				.map(JournalEntryView::from).toList();
+	}
+
+	@PostMapping("/accounts/{accountId}/deposits")
+	public ResponseEntity<Posting> deposit(@PathVariable UUID accountId,
+			@Valid @RequestBody MoneyMovementRequest request) {
+		Posting posting = this.ledgerService.deposit(accountId, request.amount(), request.description());
+		return ResponseEntity.status(HttpStatus.CREATED).body(posting);
+	}
+
+	@PostMapping("/accounts/{accountId}/withdrawals")
+	public ResponseEntity<Posting> withdraw(@PathVariable UUID accountId,
+			@Valid @RequestBody MoneyMovementRequest request) {
+		Posting posting = this.ledgerService.withdraw(accountId, request.amount(), request.description());
+		return ResponseEntity.status(HttpStatus.CREATED).body(posting);
+	}
+
+	public record MoneyMovementRequest(
+			@NotNull @DecimalMin(value = "0.01", message = "amount must be at least 0.01")
+			@DecimalMax(value = "1000000000.00", message = "amount is too large")
+			@Digits(integer = 17, fraction = 2, message = "amount supports at most 2 decimal places")
+			BigDecimal amount,
+			@Size(max = 200) String description) {
+	}
+
+}

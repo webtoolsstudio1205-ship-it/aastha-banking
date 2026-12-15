@@ -1,0 +1,10 @@
+target/
+*.log
+.env
+.localdb/
+.idea/
+.vscode/
+*.iml
+.git/
+.github/
+desktop/
