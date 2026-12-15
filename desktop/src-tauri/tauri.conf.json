@@ -11,11 +11,12 @@
       {
         "label": "main",
         "title": "Aastha Banking",
-        "width": 1360,
-        "height": 860,
-        "minWidth": 1000,
-        "minHeight": 640,
+        "width": 1200,
+        "height": 760,
+        "minWidth": 960,
+        "minHeight": 600,
         "center": true,
+        "maximized": true,
         "resizable": true,
         "backgroundColor": "#000000"
       }
