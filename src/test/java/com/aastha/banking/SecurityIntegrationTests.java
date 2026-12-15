@@ -17,14 +17,13 @@ import org.springframework.web.client.RestClient;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies the HTTP Basic protection that is switched on by APP_PASSWORD on hosted
- * deployments: health and the console stay public, ledger endpoints require credentials.
+ * Verifies the default HTTP Basic protection (admin / admin): health and the console stay
+ * public, ledger endpoints require credentials.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-		properties = { "app.security.user=operator", "app.security.password=correct-horse" })
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SecurityIntegrationTests {
 
-	private static final String VALID = basic("operator", "correct-horse");
+	private static final String VALID = basic("admin", "admin");
 
 	@Value("${local.server.port}")
 	private int port;
@@ -86,7 +85,7 @@ class SecurityIntegrationTests {
 	void wrongPasswordIsRejected() {
 		ResponseEntity<String> response = this.client.get()
 			.uri("/api/v1/customers")
-			.header("Authorization", basic("operator", "wrong"))
+			.header("Authorization", basic("admin", "wrong"))
 			.retrieve()
 			.toEntity(String.class);
 

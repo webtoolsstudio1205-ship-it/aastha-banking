@@ -56,12 +56,13 @@ $env:SPRING_PROFILES_ACTIVE = "postgres"
 
 ### Operator sign-in
 
-The API is open locally. Set `APP_PASSWORD` (and optionally `APP_USER`, default `operator`) to
-turn on HTTP Basic protection for `/api/v1/**`; `/api/v1/health` and the console stay public,
-and the console shows its own sign-in screen.
+HTTP Basic protection is on by default for `/api/v1/**` with the credentials **`admin` / `admin`**;
+`/api/v1/health` and the console stay public, and the console shows its own sign-in screen.
+Override them with `APP_USER` / `APP_PASSWORD`, or set `APP_PASSWORD` to an empty value to turn
+protection off (the integration tests do this).
 
 ```powershell
-$env:APP_USER = "operator"
+$env:APP_USER = "admin"
 $env:APP_PASSWORD = "choose-a-password"
 .\mvnw.cmd spring-boot:run
 ```
@@ -159,7 +160,8 @@ the JVM. `render.yaml` describes the whole setup.
    `DB_URL`, or a `jdbc:postgresql://...` URL; TLS is added automatically for remote hosts.
 2. **Host — Render** (free, no card): push this repo to GitHub, then **New → Blueprint**, pick the
    repo and apply `render.yaml`. Paste `DB_URL`, `DB_USER`, `DB_PASSWORD` (optional when the URI
-   contains them) and `APP_PASSWORD`. `APP_USER` is preset to `operator`.
+   contains them). Sign-in defaults to `admin` / `admin`; change `APP_USER` or `APP_PASSWORD` in
+   the service's Environment settings (or in `render.yaml`) to use your own credentials.
 3. Render builds the `Dockerfile` (which activates the `postgres` profile), checks
    `/api/v1/health` and serves the console at `https://<service-name>.onrender.com`.
 

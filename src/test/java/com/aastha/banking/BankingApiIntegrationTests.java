@@ -29,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * embedded server the app uses locally). Each test creates its own customer and
  * accounts, so the tests do not depend on execution order.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+		properties = "app.security.password=")
 class BankingApiIntegrationTests {
 
 	private static final ParameterizedTypeReference<Map<String, Object>> JSON = new ParameterizedTypeReference<>() {

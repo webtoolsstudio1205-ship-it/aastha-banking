@@ -22,10 +22,11 @@ import org.springframework.security.web.SecurityFilterChain;
 /**
  * HTTP Basic protection for the ledger API.
  *
- * <p>When {@code APP_PASSWORD} is set, every {@code /api/v1/**} endpoint except health and
- * auth status requires the operator credentials ({@code APP_USER} / {@code APP_PASSWORD}).
- * Without a password (local development, tests) the API is open. The console itself is
- * always served; it signs in through {@code Authorization: Basic ...} headers.
+ * <p>By default every {@code /api/v1/**} endpoint except health and auth status requires the
+ * operator credentials ({@code APP_USER} / {@code APP_PASSWORD}, both defaulting to
+ * {@code admin}). Setting {@code APP_PASSWORD} to an empty value opens the API for local
+ * development and tests. The console itself is always served; it signs in through
+ * {@code Authorization: Basic ...} headers.
  *
  * <p>Unauthenticated calls get an RFC 9457 JSON body <em>without</em> a
  * {@code WWW-Authenticate} challenge, so browsers show the console's own sign-in screen
@@ -76,7 +77,7 @@ public class SecurityConfiguration {
 	}
 
 	@Bean
-	UserDetailsService userDetailsService(@Value("${app.security.user:operator}") String user,
+	UserDetailsService userDetailsService(@Value("${app.security.user:admin}") String user,
 			@Value("${app.security.password:}") String password, PasswordEncoder encoder) {
 		if (password.isBlank()) {
 			// Open mode: an empty user store keeps Spring Boot from logging a generated password.

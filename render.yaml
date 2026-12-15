@@ -22,8 +22,8 @@ services:
         sync: false
       - key: DB_PASSWORD
         sync: false
-      # Operator sign-in for the console and API.
+      # Operator sign-in for the console and API (defaults to admin / admin).
       - key: APP_USER
-        value: operator
+        value: admin
       - key: APP_PASSWORD
-        sync: false
+        value: admin
