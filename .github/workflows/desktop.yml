@@ -1,0 +1,62 @@
+name: desktop
+
+# Builds the Windows installer for the Tauri shell. Run it manually from the
+# Actions tab (or push a v* tag) and download the "aastha-banking-windows-x64"
+# artifact. The shell opens BACKEND_URL, which defaults to the Render service
+# from render.yaml; set the repository variable BACKEND_URL to point elsewhere.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Point the shell at the hosted backend
+        working-directory: desktop
+        shell: pwsh
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL || 'https://aastha-banking.onrender.com' }}
+        run: |
+          $backend = $env:BACKEND_URL.Trim().TrimEnd('/')
+          if ($backend -notmatch '^https://') { throw "BACKEND_URL must be an https:// URL, got '$backend'" }
+          $index = 'ui/index.html'
+          $content = Get-Content $index -Raw
+          if ($content -notmatch '__BACKEND_URL__') { throw 'Placeholder __BACKEND_URL__ is missing from ui/index.html' }
+          Set-Content -Path $index -Value ($content -replace '__BACKEND_URL__', $backend) -NoNewline -Encoding utf8
+          Write-Host "Desktop shell will open $backend"
+
+      - name: Build NSIS installer
+        working-directory: desktop
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: aastha-banking-windows-x64
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

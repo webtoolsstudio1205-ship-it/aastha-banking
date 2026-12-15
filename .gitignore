@@ -32,3 +32,8 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Desktop shell (Tauri) ###
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

@@ -1,0 +1,14 @@
+{
+  "name": "aastha-banking-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Windows desktop shell for the Aastha banking console",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build --bundles nsis"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

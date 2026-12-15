@@ -1,0 +1,16 @@
+[package]
+name = "aastha-banking"
+version = "0.1.0"
+description = "Aastha banking console desktop shell"
+authors = ["Aastha"]
+edition = "2021"
+
+[lib]
+name = "aastha_banking_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

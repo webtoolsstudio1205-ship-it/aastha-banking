@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="dark">
+	<title>Aastha Banking</title>
+	<style>
+		*, *::before, *::after { box-sizing: border-box; }
+
+		html, body {
+			height: 100%;
+			margin: 0;
+		}
+
+		body {
+			display: grid;
+			place-items: center;
+			overflow: hidden;
+			background: #000000;
+			color: #ededed;
+			font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+			-webkit-font-smoothing: antialiased;
+			user-select: none;
+		}
+
+		/* The same mesh gradient as the console's hero surface, scaled down to a splash. */
+		body::before {
+			content: '';
+			position: fixed;
+			inset: 0;
+			pointer-events: none;
+			background:
+				radial-gradient(42% 52% at 22% 8%, rgba(0, 124, 240, 0.34), transparent 64%),
+				radial-gradient(36% 46% at 54% 0%, rgba(121, 40, 202, 0.36), transparent 62%),
+				radial-gradient(32% 44% at 80% 12%, rgba(255, 0, 128, 0.22), transparent 64%),
+				radial-gradient(28% 36% at 92% 30%, rgba(249, 203, 40, 0.12), transparent 68%),
+				radial-gradient(32% 40% at 40% 44%, rgba(0, 223, 216, 0.10), transparent 70%);
+			opacity: 0.9;
+		}
+
+		body::after {
+			content: '';
+			position: fixed;
+			inset: 0;
+			pointer-events: none;
+			background: radial-gradient(60% 60% at 50% 50%, transparent 40%, rgba(0, 0, 0, 0.55) 100%);
+		}
+
+		.stage {
+			position: relative;
+			z-index: 1;
+			width: min(520px, calc(100vw - 48px));
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 10px;
+			padding: 40px 32px 32px;
+			border-radius: 20px;
+			background: rgba(8, 8, 8, 0.78);
+			box-shadow:
+				0 0 0 1px rgba(255, 255, 255, 0.09),
+				0 1px 1px rgba(0, 0, 0, 0.5),
+				0 24px 48px -12px rgba(0, 0, 0, 0.7);
+			backdrop-filter: blur(18px);
+			-webkit-backdrop-filter: blur(18px);
+			text-align: center;
+		}
+
+		.mark {
+			display: grid;
+			place-items: center;
+			width: 52px;
+			height: 52px;
+			margin-bottom: 6px;
+			border-radius: 11px;
+			background: #ffffff;
+			color: #000000;
+			font-family: Consolas, ui-monospace, Menlo, monospace;
+			font-size: 28px;
+			font-weight: 500;
+			line-height: 1;
+			animation: breathe 1.8s ease-in-out infinite;
+		}
+
+		.name {
+			margin: 0;
+			font-size: 22px;
+			font-weight: 600;
+			letter-spacing: -0.9px;
+			line-height: 1.1;
+		}
+
+		.sub {
+			margin: 0;
+			font-family: Consolas, ui-monospace, Menlo, monospace;
+			font-size: 10.5px;
+			letter-spacing: 0.14em;
+			text-transform: uppercase;
+			color: #6f6f6f;
+		}
+
+		.status {
+			display: inline-flex;
+			align-items: center;
+			gap: 9px;
+			margin-top: 22px;
+			padding: 8px 14px;
+			border-radius: 100px;
+			background: rgba(255, 255, 255, 0.05);
+			box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+			font-size: 13.5px;
+			letter-spacing: -0.1px;
+			color: #ededed;
+		}
+
+		.dot {
+			width: 7px;
+			height: 7px;
+			border-radius: 50%;
+			background: #6f6f6f;
+			flex: 0 0 auto;
+		}
+
+		.dot.busy {
+			background: #f5a623;
+			box-shadow: 0 0 0 3px rgba(245, 166, 35, 0.16);
+			animation: blink 1.2s ease-in-out infinite;
+		}
+
+		.dot.ok {
+			background: #3ddc97;
+			box-shadow: 0 0 0 3px rgba(61, 220, 151, 0.16);
+		}
+
+		.dot.error {
+			background: #ff5c5c;
+			box-shadow: 0 0 0 3px rgba(255, 92, 92, 0.16);
+		}
+
+		.hint {
+			min-height: 34px;
+			margin: 6px 0 0;
+			font-size: 12.5px;
+			line-height: 1.45;
+			color: #a1a1a1;
+		}
+
+		.retry {
+			height: 38px;
+			padding: 0 22px;
+			border: 0;
+			border-radius: 100px;
+			background: #ffffff;
+			color: #000000;
+			font: inherit;
+			font-size: 13.5px;
+			font-weight: 600;
+			cursor: pointer;
+		}
+
+		.retry:hover { background: #d9d9d9; }
+
+		.retry:focus-visible {
+			outline: 2px solid #ffffff;
+			outline-offset: 3px;
+		}
+
+		.url {
+			margin: 14px 0 0;
+			font-family: Consolas, ui-monospace, Menlo, monospace;
+			font-size: 11px;
+			letter-spacing: 0.02em;
+			color: #6f6f6f;
+		}
+
+		@keyframes breathe {
+			0%, 100% { opacity: 1; }
+			50% { opacity: 0.5; }
+		}
+
+		@keyframes blink {
+			0%, 100% { opacity: 1; }
+			50% { opacity: 0.45; }
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			*, *::before, *::after {
+				animation-duration: 0.01ms !important;
+				animation-iteration-count: 1 !important;
+			}
+		}
+	</style>
+</head>
+<body>
+	<main class="stage">
+		<div class="mark" aria-hidden="true">a</div>
+		<h1 class="name">aastha</h1>
+		<p class="sub">Banking console</p>
+
+		<div class="status" role="status" aria-live="polite">
+			<span class="dot" id="dot"></span>
+			<span id="status-text">Checking the server…</span>
+		</div>
+
+		<p class="hint" id="hint">Free hosting sleeps when idle — the first connection can take up to a minute.</p>
+		<button class="retry" id="retry" type="button" hidden>Try again</button>
+		<p class="url" id="url"></p>
+	</main>
+
+	<script>
+		'use strict';
+
+		/*
+		 * The build workflow replaces the placeholder below with the deployed Render URL
+		 * (repository variable BACKEND_URL). The fallback keeps local builds working.
+		 */
+		const CONFIGURED = '__BACKEND_URL__';
+		const BACKEND_URL = (CONFIGURED.startsWith('__') ? 'https://aastha-banking.onrender.com' : CONFIGURED)
+			.trim()
+			.replace(/\/+$/, '');
+
+		const HEALTH_URL = `${BACKEND_URL}/api/v1/health`;
+		const WAKE_HINT_AFTER_MS = 2500;
+		const GIVE_UP_AFTER_MS = 150000;
+
+		const dot = document.getElementById('dot');
+		const statusText = document.getElementById('status-text');
+		const hint = document.getElementById('hint');
+		const retry = document.getElementById('retry');
+		document.getElementById('url').textContent = BACKEND_URL.replace(/^https?:\/\//, '');
+
+		let running = false;
+
+		function setStatus(text, tone) {
+			statusText.textContent = text;
+			dot.className = `dot ${tone || ''}`.trim();
+		}
+
+		function sleep(ms) {
+			return new Promise((resolve) => setTimeout(resolve, ms));
+		}
+
+		async function ping(timeoutMs) {
+			const controller = new AbortController();
+			const timer = setTimeout(() => controller.abort(), timeoutMs);
+			try {
+				const response = await fetch(`${HEALTH_URL}?t=${Date.now()}`, {
+					cache: 'no-store',
+					signal: controller.signal
+				});
+				if (!response.ok) return false;
+				const data = await response.json();
+				return Boolean(data && data.status === 'ok');
+			} catch {
+				return false;
+			} finally {
+				clearTimeout(timer);
+			}
+		}
+
+		async function connect() {
+			if (running) return;
+			running = true;
+			retry.hidden = true;
+			setStatus('Checking the server…', 'busy');
+			hint.textContent = 'Free hosting sleeps when idle — the first connection can take up to a minute.';
+
+			const startedAt = Date.now();
+			for (;;) {
+				if (await ping(8000)) {
+					setStatus('Connected — opening the console…', 'ok');
+					hint.textContent = '';
+					await sleep(350);
+					window.location.replace(`${BACKEND_URL}/`);
+					return;
+				}
+
+				const elapsed = Date.now() - startedAt;
+				if (elapsed >= GIVE_UP_AFTER_MS) {
+					running = false;
+					setStatus('The server did not answer in time.', 'error');
+					hint.textContent = 'Check your internet connection and try again. A sleeping instance usually wakes within a minute.';
+					retry.hidden = false;
+					retry.focus();
+					return;
+				}
+				if (elapsed >= WAKE_HINT_AFTER_MS) {
+					setStatus(`Waking the server… ${Math.round(elapsed / 1000)}s`, 'busy');
+				}
+				await sleep(2000);
+			}
+		}
+
+		retry.addEventListener('click', connect);
+		connect();
+	</script>
+</body>
+</html>

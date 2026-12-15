@@ -175,21 +175,22 @@ function encodeCredentials(username, password) {
 	return btoa(binary);
 }
 
-function showAuthError(message) {
+function showAuthError(message, tone = 'error') {
 	const box = $('#auth-error');
 	if (!box) return;
 	box.textContent = message || '';
+	box.classList.toggle('is-info', tone === 'info');
 	box.hidden = !message;
 }
 
-function showSignIn(message = '') {
+function showSignIn(message = '', tone = 'error') {
 	state.authToken = null;
 	document.querySelector('.shell')?.setAttribute('hidden', '');
 	$('#sign-out')?.setAttribute('hidden', '');
 	const screen = $('#auth-screen');
 	if (!screen) return;
 	screen.hidden = false;
-	showAuthError(message);
+	showAuthError(message, tone);
 	const pass = $('#auth-pass');
 	if (pass) pass.value = '';
 	const user = $('#auth-user');
@@ -255,7 +256,7 @@ function signOut() {
 	state.statement = null;
 	state.lastTransfer = null;
 	state.loading = true;
-	showSignIn('Signed out.');
+	showSignIn('Signed out.', 'info');
 }
 
 const safeGet = (path, fallback) => api(path).then((result) => result.data).catch(() => fallback);

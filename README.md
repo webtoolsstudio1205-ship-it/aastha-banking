@@ -54,6 +54,18 @@ $env:SPRING_PROFILES_ACTIVE = "postgres"
 .\mvnw.cmd spring-boot:run
 ```
 
+### Operator sign-in
+
+The API is open locally. Set `APP_PASSWORD` (and optionally `APP_USER`, default `operator`) to
+turn on HTTP Basic protection for `/api/v1/**`; `/api/v1/health` and the console stay public,
+and the console shows its own sign-in screen.
+
+```powershell
+$env:APP_USER = "operator"
+$env:APP_PASSWORD = "choose-a-password"
+.\mvnw.cmd spring-boot:run
+```
+
 ### Tests
 
 ```powershell
@@ -137,6 +149,40 @@ a transfer posts `DEBIT from / CREDIT to`. The trial balance therefore always ba
 - **Accessibility.** Semantic landmarks, focus-visible rings, table rows reachable by keyboard,
   `prefers-reduced-motion` respected, dialogs dismiss on Escape/backdrop.
 
+## Deploy for free (Render + Neon)
+
+Free hosting sleeps after ~15 minutes idle; the first request then takes up to a minute to wake
+the JVM. `render.yaml` describes the whole setup.
+
+1. **Database — Neon** (free, no card): create a project and copy the connection string
+   (`postgresql://user:password@host/db?sslmode=require`). The app accepts that URI directly in
+   `DB_URL`, or a `jdbc:postgresql://...` URL; TLS is added automatically for remote hosts.
+2. **Host — Render** (free, no card): push this repo to GitHub, then **New → Blueprint**, pick the
+   repo and apply `render.yaml`. Paste `DB_URL`, `DB_USER`, `DB_PASSWORD` (optional when the URI
+   contains them) and `APP_PASSWORD`. `APP_USER` is preset to `operator`.
+3. Render builds the `Dockerfile` (which activates the `postgres` profile), checks
+   `/api/v1/health` and serves the console at `https://<service-name>.onrender.com`.
+
+The container sets `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70 -XX:+UseSerialGC` so it fits the
+512 MB free instance, and listens on `$PORT` (`server.port=${PORT:8080}`).
+
+## Windows desktop app (`desktop/`)
+
+A Tauri 2 shell (native window, ~1 MB plus a tiny installer, uses the WebView2 runtime that ships
+with Windows 10/11). It is a thin client for the hosted backend:
+
+- `desktop/ui/index.html` is a splash screen that shows *Connecting / Waking the server* while it
+  polls `BACKEND_URL/api/v1/health`, so Render's cold start is hidden; once healthy it opens the
+  console in the same window, where you sign in with the operator credentials. If the server does
+  not answer within 2½ minutes it offers **Try again**.
+- `BACKEND_URL` is baked in at build time by `.github/workflows/desktop.yml`, from the repository
+  variable `BACKEND_URL` (defaults to `https://aastha-banking.onrender.com`).
+- Build in GitHub: **Actions → desktop → Run workflow**, then download the
+  `aastha-banking-windows-x64` artifact and run the NSIS installer (`Aastha Banking_0.1.0_x64-setup.exe`).
+  Per-user install, no admin prompt; the installer is unsigned, so SmartScreen asks for
+  *More info → Run anyway* once.
+- Build locally (needs Rust + MSVC build tools + Node): `cd desktop; npm ci; npm run build`.
+
 ## Project layout
 
 ```
@@ -150,6 +196,8 @@ src/main/java/com/aastha/banking
 └── report/    trial balance
 src/main/resources/db/migration   Flyway schema + chart of accounts
 src/main/resources/static         zero-build console (index.html, assets/app.css, app.js)
+desktop/                          Tauri shell for the Windows app (splash page, icons, config)
+Dockerfile, render.yaml           container image + free Render blueprint
 ```
 
 ## Roadmap

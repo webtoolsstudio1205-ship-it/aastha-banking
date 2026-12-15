@@ -2528,6 +2528,11 @@ body.modal-open {
 	line-height: 1.4;
 }
 
+.auth-error.is-info {
+	background: color-mix(in srgb, var(--ink) 7%, transparent);
+	color: var(--ink-secondary);
+}
+
 .auth-submit {
 	width: 100%;
 	height: 40px;
