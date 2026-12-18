@@ -95,6 +95,13 @@ public class LedgerController {
 		return ResponseEntity.status(HttpStatus.CREATED).body(adjustment);
 	}
 
+	@PostMapping("/accounts/{accountId}/fees")
+	public ResponseEntity<JournalEntryView> fee(@PathVariable UUID accountId,
+			@Valid @RequestBody FeeRequest request) {
+		JournalEntryView fee = this.ledgerService.chargeFee(accountId, request.amount(), request.description());
+		return ResponseEntity.status(HttpStatus.CREATED).body(fee);
+	}
+
 	private List<JournalEntryView> toViews(List<JournalEntry> page) {
 		Set<UUID> ids = page.stream().map(JournalEntry::getId).collect(Collectors.toSet());
 		Map<UUID, JournalEntry> reversals = ids.isEmpty() ? Map.of()
@@ -123,6 +130,14 @@ public class LedgerController {
 			@Digits(integer = 17, fraction = 2, message = "amount supports at most 2 decimal places")
 			BigDecimal amount,
 			@NotBlank @Size(max = 40) String reasonCode,
+			@Size(max = 200) String description) {
+	}
+
+	public record FeeRequest(
+			@NotNull @DecimalMin(value = "0.01", message = "amount must be at least 0.01")
+			@DecimalMax(value = "1000000000.00", message = "amount is too large")
+			@Digits(integer = 17, fraction = 2, message = "amount supports at most 2 decimal places")
+			BigDecimal amount,
 			@Size(max = 200) String description) {
 	}
 

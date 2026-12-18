@@ -178,6 +178,46 @@ public class LedgerService {
 		return JournalEntryView.from(entry);
 	}
 
+	/**
+	 * Charges a fee against the customer's available balance: DEBIT customer
+	 * deposit liability / CREDIT 4000 Fee Income.
+	 */
+	@Transactional
+	public JournalEntryView chargeFee(UUID accountId, BigDecimal amount, String description) {
+		Account account = lockAccount(accountId);
+		requireActive(account);
+		BigDecimal money = amount.setScale(2);
+		BigDecimal available = availableBalance(account);
+		if (available.compareTo(money) < 0) {
+			throw ApiException.conflict("INSUFFICIENT_FUNDS",
+					"Account " + account.getAccountNumber() + " has " + available + " available, requested " + money);
+		}
+		String note = trimToNull(description);
+		String entryDescription = note == null ? "Service fee" : note;
+		JournalEntry entry = post(UUID.randomUUID(), account, JournalKind.FEE, "FEE", entryDescription,
+				account.getGlCode(), GlCodes.FEE_INCOME, money, null);
+		this.audit.record("FEE", "JOURNAL_ENTRY", entry.getId(), money, account.getCurrency(),
+				"Fee charged to account " + account.getAccountNumber() + describe(note));
+		return JournalEntryView.from(entry);
+	}
+
+	/**
+	 * Posts a daily savings interest accrual for an account already locked by the
+	 * accrual service: DEBIT 5000 Interest Expense / CREDIT customer deposit
+	 * liability.
+	 */
+	@Transactional
+	public JournalEntry postInterestAccrual(UUID accountId, BigDecimal amount, String description) {
+		Account account = lockAccount(accountId);
+		requireActive(account);
+		BigDecimal money = amount.setScale(2);
+		JournalEntry entry = post(UUID.randomUUID(), account, JournalKind.INTEREST_ACCRUAL, "INT", description,
+				GlCodes.INTEREST_EXPENSE, account.getGlCode(), money, null);
+		this.audit.record("INTEREST_ACCRUAL", "JOURNAL_ENTRY", entry.getId(), money, account.getCurrency(),
+				description);
+		return entry;
+	}
+
 	private static String describe(String description) {
 		return description == null || description.isBlank() ? "" : ": " + description.trim();
 	}

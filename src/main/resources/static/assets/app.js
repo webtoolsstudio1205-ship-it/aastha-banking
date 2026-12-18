@@ -124,6 +124,7 @@ const state = {
 	statementId: null,
 	holds: [],
 	holdsId: null,
+	accruals: [],
 	lastTransfer: null,
 	ledgerTab: 'journal',
 	openEntry: null,
@@ -268,6 +269,7 @@ async function signOut() {
 	state.statementId = null;
 	state.holds = [];
 	state.holdsId = null;
+	state.accruals = [];
 	state.lastTransfer = null;
 	state.loading = true;
 	showSignIn('Signed out.', 'info');
@@ -276,13 +278,14 @@ async function signOut() {
 const safeGet = (path, fallback) => api(path).then((result) => result.data).catch(() => fallback);
 
 async function loadCore() {
-	const [customers, accounts, journal, trial, gl, health] = await Promise.all([
+	const [customers, accounts, journal, trial, gl, health, accruals] = await Promise.all([
 		safeGet('/customers', []),
 		safeGet('/accounts', []),
 		safeGet('/journal-entries?limit=100', []),
 		safeGet('/reports/trial-balance', null),
 		safeGet('/gl/accounts', []),
-		safeGet('/health', null)
+		safeGet('/health', null),
+		safeGet('/interest/accruals?limit=50', [])
 	]);
 	state.customers = customers || [];
 	state.accounts = accounts || [];
@@ -290,6 +293,7 @@ async function loadCore() {
 	state.trial = trial || null;
 	state.gl = gl || [];
 	state.health = health;
+	state.accruals = accruals || [];
 	state.loading = false;
 	updateHealth(health);
 }
@@ -339,7 +343,9 @@ const KIND_LABELS = {
 	TRANSFER: 'Transfer',
 	OPENING: 'Opening',
 	REVERSAL: 'Reversal',
-	ADJUSTMENT: 'Adjustment'
+	ADJUSTMENT: 'Adjustment',
+	FEE: 'Fee',
+	INTEREST_ACCRUAL: 'Interest accrual'
 };
 const KIND_ICONS = {
 	DEPOSIT: 'deposit',
@@ -347,7 +353,9 @@ const KIND_ICONS = {
 	TRANSFER: 'transfer',
 	OPENING: 'bank',
 	REVERSAL: 'undo',
-	ADJUSTMENT: 'sliders'
+	ADJUSTMENT: 'sliders',
+	FEE: 'chart',
+	INTEREST_ACCRUAL: 'clock'
 };
 const kindLabel = (kind) => KIND_LABELS[kind] || kind;
 const kindIcon = (kind) => KIND_ICONS[kind] || 'dot';
@@ -740,6 +748,26 @@ function statusControlsMarkup(account) {
 	</section>`;
 }
 
+function feesMarkup(account) {
+	const isSavings = account.type === 'SAVINGS';
+	const rate = Number(account.interestRate || 0);
+	const active = account.status === 'ACTIVE';
+	const rateText = `${rate.toFixed(4)}% p.a.`;
+	return `<section class="card">
+		<div class="card-head">
+			<div><h2 class="card-title">Fees &amp; interest</h2><p class="card-sub">Fees credit <span class="mono">4000</span> Fee Income; accruals debit <span class="mono">5000</span> Interest Expense.</p></div>
+			<span class="pill ${isSavings && rate > 0 ? 'ok' : 'neutral'}">${isSavings ? rateText : 'No interest'}</span>
+		</div>
+		<div class="kv"><span>Annual rate</span><strong>${isSavings ? rateText : 'Savings accounts only'}</strong></div>
+		<p class="form-note">${icon('book')} Daily accrual runs for ACTIVE savings accounts with a positive rate: balance x rate / 36500, rounded to 2 decimals and posted at most once per UTC date.</p>
+		<div class="status-actions">
+			${active ? `<button class="btn btn-tint" data-action="charge-fee" data-id="${esc(account.id)}">${icon('chart')} Charge fee</button>` : ''}
+			${isSavings ? `<button class="btn btn-tint" data-action="set-interest-rate" data-id="${esc(account.id)}">${icon('sliders')} Set interest rate</button>` : ''}
+			${!active && !isSavings ? `<span class="cell-sub">No fee or interest actions while the account is ${esc(account.status)}.</span>` : ''}
+		</div>
+	</section>`;
+}
+
 async function viewAccount(id, token) {
 	if (!id) return emptyBlock('Account not found', 'That account id is not valid.', `<a class="btn btn-primary" href="#/accounts">All accounts</a>`, 'alert');
 
@@ -803,6 +831,7 @@ async function viewAccount(id, token) {
 			<div class="kv"><span>Status</span>${statusPill(account.status)}</div>
 			<div class="kv"><span>Available</span><strong>${money(account.availableBalance ?? account.balance, account.currency)}</strong></div>
 			<div class="kv"><span>Held</span><strong>${money(account.heldAmount ?? 0, account.currency)}</strong></div>
+			${account.type === 'SAVINGS' ? `<div class="kv"><span>Interest rate</span><strong>${Number(account.interestRate || 0).toFixed(4)}% p.a.</strong></div>` : ''}
 			<div class="kv"><span>Opened</span><strong>${formatDate(account.openedAt)}</strong></div>
 			<div class="kv"><span>GL code</span><span class="mono">${esc(account.accountNumber)}</span></div>
 			<div class="kv"><span>Account ID</span><span class="mono copyable" data-action="copy" data-copy="${esc(account.id)}" title="Copy account id">${esc(account.id.slice(0, 8))}…</span></div>
@@ -822,8 +851,9 @@ async function viewAccount(id, token) {
 
 	<div class="grid-2">
 		${holdsMarkup(account)}
-		${statusControlsMarkup(account)}
-	</div>`;
+		${feesMarkup(account)}
+	</div>
+	<div style="margin-top:18px">${statusControlsMarkup(account)}</div>`;
 }
 
 /* ── Transfer ──────────────────────────────────────────────────────────── */
@@ -1138,6 +1168,28 @@ function viewLedger() {
 
 /* ── Trial balance ─────────────────────────────────────────────────────── */
 
+function accrualMarkup() {
+	const rows = state.accruals.length
+		? state.accruals.map((row) => `<tr>
+			<td class="mono">${esc(row.accrualDate)}</td>
+			<td><span class="cell-title mono">${esc(row.accountNumber)}</span><span class="cell-sub mono">${esc(row.entryReference)}</span></td>
+			<td class="num hide-sm">${Number(row.annualRate || 0).toFixed(4)}%</td>
+			<td class="num hide-sm">${money(row.balanceBasis)}</td>
+			<td class="num"><strong>${money(row.amount)}</strong></td>
+		</tr>`).join('')
+		: `<tr><td class="table-empty" colspan="5">No interest accruals yet. Set a savings rate, then run accrual.</td></tr>`;
+	return `<section class="card" style="margin-top:18px">
+		<div class="card-head">
+			<div><h2 class="card-title">Interest accruals</h2><p class="card-sub">Daily accrual posts <span class="mono">DEBIT 5000 / CREDIT customer account</span>, once per account and UTC date. The scheduler runs at 00:05 UTC.</p></div>
+			<button class="btn btn-primary btn-sm" data-action="run-accrual">${icon('clock')} Run accrual</button>
+		</div>
+		<div class="table-wrap"><table class="table">
+			<thead><tr><th>Date</th><th>Account / entry</th><th class="num hide-sm">Rate</th><th class="num hide-sm">Balance basis</th><th class="num">Interest</th></tr></thead>
+			<tbody>${rows}</tbody>
+		</table></div>
+	</section>`;
+}
+
 function viewReports() {
 	const trial = state.trial;
 	if (!trial) {
@@ -1189,7 +1241,8 @@ function viewReports() {
 				<td class="num"><strong class="${trial.balanced ? 'difference-zero' : 'out'}">${money(trial.difference)}</strong></td>
 			</tr></tfoot>
 		</table></div>
-	</section>`;
+	</section>
+	${accrualMarkup()}`;
 }
 
 /* ── API & health ──────────────────────────────────────────────────────── */
@@ -1215,18 +1268,22 @@ const ENDPOINTS = [
 	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/dormant', description: 'Mark an ACTIVE account DORMANT with a reason' },
 	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/reactivate', description: 'Reactivate a DORMANT account with a reason' },
 	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/close', description: 'Close a zero-balance account with no active holds' },
+	{ group: 'Accounts', method: 'PATCH', path: '/accounts/{id}/interest-rate', description: 'Set annual savings interest rate (0-100% p.a.)' },
 	{ group: 'Holds', method: 'GET', path: '/accounts/{id}/holds', description: 'List holds on an account' },
 	{ group: 'Holds', method: 'POST', path: '/accounts/{id}/holds', description: 'Reserve available balance without posting to the ledger' },
 	{ group: 'Holds', method: 'POST', path: '/holds/{holdId}/release', description: 'Release an ACTIVE hold' },
 	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/deposits', description: 'Post a deposit' },
 	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/withdrawals', description: 'Post a withdrawal against available balance' },
 	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/adjustments', description: 'Manual credit or debit adjustment with a reason code' },
+	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/fees', description: 'Charge a fee against available balance (credits 4000)' },
 	{ group: 'Money movement', method: 'POST', path: '/transfers', description: 'Transfer funds with an Idempotency-Key' },
 	{ group: 'Books', method: 'GET', path: '/journal-entries?limit=50', description: 'Recent journal entries with lines and reversal links' },
 	{ group: 'Books', method: 'GET', path: '/journal-entries/{id}', description: 'Fetch one journal entry with lines and reversal links' },
 	{ group: 'Books', method: 'POST', path: '/journal-entries/{id}/reverse', description: 'Post an opposite REVERSAL entry with a reason code' },
 	{ group: 'Books', method: 'GET', path: '/gl/accounts', description: 'Chart of accounts' },
-	{ group: 'Books', method: 'GET', path: '/reports/trial-balance', description: 'Debit and credit totals' }
+	{ group: 'Books', method: 'GET', path: '/reports/trial-balance', description: 'Debit and credit totals' },
+	{ group: 'Interest', method: 'GET', path: '/interest/accruals?limit=100', description: 'List daily interest accrual postings' },
+	{ group: 'Interest', method: 'POST', path: '/interest/accruals', description: 'Run daily savings interest accrual for a UTC date' }
 ];
 
 function viewApi() {
@@ -1372,6 +1429,15 @@ function onGlobalClick(event) {
 			break;
 		case 'release-hold':
 			openReleaseHoldModal(target.dataset.id, target.dataset.account);
+			break;
+		case 'charge-fee':
+			openFeeModal(target.dataset.id);
+			break;
+		case 'set-interest-rate':
+			openInterestRateModal(target.dataset.id);
+			break;
+		case 'run-accrual':
+			openAccrualModal();
 			break;
 		case 'seed':
 			seedDemo();
@@ -1859,6 +1925,114 @@ function openReleaseHoldModal(holdId, accountId) {
 			await refresh({ quiet: true });
 			const updated = accountById(accountId);
 			toast(`Hold released · available ${money(updated?.availableBalance ?? 0, account.currency)}.`);
+		}
+	});
+}
+
+function openFeeModal(accountId) {
+	const account = accountById(accountId);
+	if (!account) {
+		toast('Account not found.', 'error');
+		return;
+	}
+	openModal({
+		title: 'Charge fee',
+		description: 'Debits the customer account and credits 4000 Fee Income using available balance.',
+		submitLabel: 'Charge fee',
+		submitIcon: 'chart',
+		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
+				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
+				<div class="kv"><span>Customer</span><strong>${esc(customerName(account.customerId))}</strong></div>
+				<div class="kv"><span>Ledger balance</span><strong>${money(account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Available</span><strong>${money(account.availableBalance ?? account.balance, account.currency)}</strong></div>
+			</div>
+			<div class="field">
+				<label class="label" for="fee-amount">Fee amount</label>
+				<div class="input-prefix"><span class="prefix">&#8377;</span><input class="input" id="fee-amount" name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required></div>
+			</div>
+			<div class="field">
+				<label class="label" for="fee-description">Description</label>
+				<input class="input" id="fee-description" name="description" maxlength="200" placeholder="Monthly maintenance fee">
+			</div>
+			<p class="form-note">${icon('book')} Posts DEBIT customer account / CREDIT 4000 Fee Income. Holds reduce available balance, so reserved funds cannot cover the fee.</p>`,
+		onSubmit: async (data) => {
+			const amount = Number(data.get('amount'));
+			if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
+			const description = String(data.get('description') || '').trim() || null;
+			const { data: entry } = await api(`/accounts/${accountId}/fees`, {
+				method: 'POST',
+				body: { amount, description }
+			});
+			state.statementId = null;
+			await refresh({ quiet: true });
+			const updated = accountById(accountId);
+			toast(`Fee ${entry.reference} charged${updated ? ` - new balance ${money(updated.balance, updated.currency)}` : ''}.`);
+		}
+	});
+}
+
+function openInterestRateModal(accountId) {
+	const account = accountById(accountId);
+	if (!account) {
+		toast('Account not found.', 'error');
+		return;
+	}
+	const current = Number(account.interestRate || 0);
+	openModal({
+		title: 'Set interest rate',
+		description: 'Annual savings rate used by the daily accrual. Set 0 to stop accruing.',
+		submitLabel: 'Save rate',
+		submitIcon: 'sliders',
+		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
+				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
+				<div class="kv"><span>Type</span><strong>${esc(account.type)}</strong></div>
+				<div class="kv"><span>Current rate</span><strong>${current.toFixed(4)}% p.a.</strong></div>
+			</div>
+			<div class="field">
+				<label class="label" for="rate-percent">Annual rate (% per year)</label>
+				<input class="input" id="rate-percent" name="annualRatePercent" type="number" min="0" max="100" step="0.0001" inputmode="decimal" value="${current.toFixed(4)}" required>
+			</div>
+			<p class="form-note">${icon('book')} Only ACTIVE SAVINGS accounts with a positive rate accrue. Daily interest = balance x rate / 36500, rounded to two decimals.</p>`,
+		onSubmit: async (data) => {
+			const annualRatePercent = Number(data.get('annualRatePercent'));
+			if (!Number.isFinite(annualRatePercent) || annualRatePercent < 0 || annualRatePercent > 100) {
+				throw new Error('Enter a rate between 0 and 100.');
+			}
+			await api(`/accounts/${accountId}/interest-rate`, {
+				method: 'PATCH',
+				body: { annualRatePercent }
+			});
+			await refresh({ quiet: true });
+			toast(`Interest rate set to ${annualRatePercent.toFixed(4)}% p.a.`);
+		}
+	});
+}
+
+function openAccrualModal() {
+	const today = new Date().toISOString().slice(0, 10);
+	openModal({
+		title: 'Run interest accrual',
+		description: 'Posts daily interest for every eligible ACTIVE savings account on the chosen UTC date. Repeated dates post nothing new.',
+		submitLabel: 'Run accrual',
+		submitIcon: 'clock',
+		body: `<div class="field">
+				<label class="label" for="accrual-date">Accrual date (UTC)</label>
+				<input class="input" id="accrual-date" name="date" type="date" value="${today}" max="${today}" required>
+			</div>
+			<p class="form-note">${icon('clock')} The scheduler runs the same job daily at 00:05 UTC. Each account/date pair is posted at most once.</p>`,
+		onSubmit: async (data) => {
+			const date = String(data.get('date') || '').trim();
+			if (!date) throw new Error('Choose an accrual date.');
+			const { data: result } = await api('/interest/accruals', {
+				method: 'POST',
+				body: { date }
+			});
+			await refresh({ quiet: true });
+			const count = Number(result?.accountsAccrued || 0);
+			const total = Number(result?.totalAccrued || 0);
+			toast(count > 0
+				? `Interest accrual ${result.accrualDate}: ${plural(count, 'account')} accrued ${money(total)}.`
+				: `No new accruals for ${result?.accrualDate || date} (already posted or no eligible accounts).`);
 		}
 	});
 }

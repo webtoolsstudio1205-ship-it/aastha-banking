@@ -1,6 +1,7 @@
 package com.aastha.banking.account;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -168,6 +169,24 @@ public class AccountService {
 		account.changeStatus(AccountStatus.CLOSED);
 		return saveTransition(account, "ACCOUNT_CLOSED",
 				"Closed account " + account.getAccountNumber() + ": " + cleanReason);
+	}
+
+	@Transactional
+	public AccountView setInterestRate(UUID id, BigDecimal annualRatePercent) {
+		Account account = lockAccount(id);
+		if (account.getType() != AccountType.SAVINGS) {
+			throw ApiException.conflict("INTEREST_NOT_APPLICABLE",
+					"Account " + account.getAccountNumber() + " is " + account.getType()
+							+ "; only SAVINGS accounts earn interest");
+		}
+		BigDecimal previous = account.getInterestRate().setScale(4);
+		BigDecimal rate = annualRatePercent.setScale(4, RoundingMode.HALF_UP);
+		account.changeInterestRate(rate);
+		this.accounts.saveAndFlush(account);
+		this.audit.record("INTEREST_RATE_CHANGED", "ACCOUNT", account.getId(), null, account.getCurrency(),
+				"Changed interest rate on account " + account.getAccountNumber() + " from "
+						+ previous.toPlainString() + "% to " + rate.toPlainString() + "% p.a.");
+		return toView(account);
 	}
 
 	/**

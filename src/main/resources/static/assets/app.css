@@ -726,6 +726,16 @@ svg {
 	color: #c9a5ff;
 }
 
+.kind-dot.fee {
+	background: var(--warn-soft);
+	color: var(--warn);
+}
+
+.kind-dot.interest_accrual {
+	background: var(--ok-soft);
+	color: var(--ok);
+}
+
 /* ── Hero band ─────────────────────────────────────────────────────────── */
 
 .hero {

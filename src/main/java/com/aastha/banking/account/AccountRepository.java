@@ -32,6 +32,8 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
 	List<Account> findByCustomerId(UUID customerId);
 
+	List<Account> findByTypeAndStatusOrderByAccountNumberAsc(AccountType type, AccountStatus status);
+
 	java.util.Optional<Account> findByGlCode(String glCode);
 
 }

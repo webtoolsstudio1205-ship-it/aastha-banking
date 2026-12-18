@@ -1,5 +1,6 @@
 package com.aastha.banking.account;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -47,6 +48,10 @@ public class Account {
 	@Column(name = "opened_at", nullable = false)
 	private Instant openedAt;
 
+	/** Annual interest rate in percent, e.g. 4.0000 means 4% per year. Savings only. */
+	@Column(name = "interest_rate", nullable = false, precision = 7, scale = 4)
+	private BigDecimal interestRate;
+
 	protected Account() {
 	}
 
@@ -60,6 +65,7 @@ public class Account {
 		this.currency = currency;
 		this.status = status;
 		this.openedAt = openedAt;
+		this.interestRate = new BigDecimal("0.0000");
 	}
 
 	public UUID getId() {
@@ -98,8 +104,16 @@ public class Account {
 		return this.status == AccountStatus.ACTIVE;
 	}
 
+	public BigDecimal getInterestRate() {
+		return this.interestRate;
+	}
+
 	public void changeStatus(AccountStatus status) {
 		this.status = status;
+	}
+
+	public void changeInterestRate(BigDecimal annualRatePercent) {
+		this.interestRate = annualRatePercent;
 	}
 
 }

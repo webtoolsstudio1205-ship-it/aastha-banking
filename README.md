@@ -26,8 +26,9 @@ cd "C:\DRIVE D\banking"
 
 The default profile starts a **real PostgreSQL server inside the JVM** (embedded, random
 port) so there is nothing to install. Flyway applies `V1__init.sql`, `V2__chart_of_accounts.sql`,
-`V3__auth_and_audit.sql`, `V4__reversals_and_adjustments.sql` and
-`V5__account_lifecycle_and_holds.sql` on startup. Data is temporary and resets when the process ends.
+`V3__auth_and_audit.sql`, `V4__reversals_and_adjustments.sql`,
+`V5__account_lifecycle_and_holds.sql` and `V6__fees_and_interest_accruals.sql` on startup.
+Data is temporary and resets when the process ends.
 
 ```powershell
 curl.exe http://localhost:8080/api/v1/health
@@ -91,8 +92,9 @@ over HTTP: deposits/withdrawals, insufficient funds, statement, transfer replay,
 concurrent withdrawals, balanced trial balance, cookie login/logout, role enforcement,
 user management, reversal/void entries, manual adjustments with reason codes, overdraft
 behaviour, reversal links, account freeze/unfreeze/dormant/reactivate/close transitions,
-available-balance holds and concurrent hold-vs-withdrawal races, and audit rows for money
-movements and failed logins.
+available-balance holds and concurrent hold-vs-withdrawal races, fee postings to `4000`,
+savings interest-rate validation, daily accrual postings to `5000` with per-date
+idempotency, the scheduled accrual path, and audit rows for money movements and failed logins.
 
 ## API
 
@@ -121,18 +123,22 @@ Base path `/api/v1`. Errors are RFC 9457 problem responses with a stable `code` 
 | POST | `/accounts/{id}/dormant` | Mark an `ACTIVE` account `DORMANT` `{reason}` |
 | POST | `/accounts/{id}/reactivate` | Reactivate a `DORMANT` account `{reason}` |
 | POST | `/accounts/{id}/close` | Close a zero-balance account with no active holds `{reason}` |
+| PATCH | `/accounts/{id}/interest-rate` | Set annual savings rate in percent `{annualRatePercent}` (0–100, up to 4 decimals) |
 | GET | `/accounts/{id}/holds` | List holds on an account (newest first) |
 | POST | `/accounts/{id}/holds` | Place a hold `{amount, reason}` against available balance |
 | POST | `/holds/{holdId}/release` | Release an active hold `{reason?}` |
 | POST | `/accounts/{id}/deposits` | Deposit cash |
 | POST | `/accounts/{id}/withdrawals` | Withdraw cash against available balance (409 if insufficient) |
 | POST | `/accounts/{id}/adjustments` | Manual credit or debit adjustment `{direction, amount, reasonCode, description?}` |
+| POST | `/accounts/{id}/fees` | Charge a fee against available balance `{amount, description?}` (credits `4000`) |
 | POST | `/transfers` | Transfer between accounts, optional `Idempotency-Key` header |
 | GET | `/gl/accounts` | Chart of accounts |
 | GET | `/journal-entries?limit=50` | Recent journal entries with their lines and reversal links |
 | GET | `/journal-entries/{id}` | One journal entry with lines and reversal links |
 | POST | `/journal-entries/{id}/reverse` | Post an opposite `REVERSAL` entry `{reasonCode, description?}` |
 | GET | `/reports/trial-balance` | Trial balance with `balanced` flag |
+| GET | `/interest/accruals?limit=100` | List daily interest accrual postings (optional `?accountId=`) |
+| POST | `/interest/accruals` | Run daily savings interest accrual for a UTC date `{date?}` (defaults to today) |
 
 ### Walkthrough
 
@@ -215,17 +221,40 @@ a transfer posts `DEBIT from / CREDIT to`. The trial balance therefore always ba
   serialize with postings; releasing a hold is one-way (409 `HOLD_ALREADY_RELEASED` on retry).
   Audit actions are `HOLD_PLACED` and `HOLD_RELEASED`.
 
+**Fees and interest accrual** post through the same balanced journal, never by editing balances:
+
+- `POST /accounts/{id}/fees` charges an `ACTIVE` account (`FEE-…` reference): `DEBIT` the customer
+  deposit GL / `CREDIT 4000 Fee Income`. It checks available balance (so active holds reserve
+  funds) and returns 409 `INSUFFICIENT_FUNDS` or `ACCOUNT_NOT_ACTIVE` when it cannot post. A fee
+  can be reversed like any other non-reversal entry. Audit action: `FEE`.
+- `PATCH /accounts/{id}/interest-rate` sets `annualRatePercent` (0–100, up to 4 decimals) on a
+  `SAVINGS` account; other account types return 409 `INTEREST_NOT_APPLICABLE`. Audit action:
+  `INTEREST_RATE_CHANGED`. Account views expose `interestRate`; existing accounts default to
+  `0.0000`, so a deploy posts no interest until a rate is set.
+- Daily accrual applies to `ACTIVE` savings accounts with a positive rate and positive balance:
+  `interest = balance × rate ÷ 36500`, rounded `HALF_UP` to two decimals. Amounts that round to
+  `0.00` are skipped. Each accrual posts an `INTEREST_ACCRUAL` entry (`INT-…` reference):
+  `DEBIT 5000 Interest Expense / CREDIT customer deposit GL`. The `interest_accruals` table has a
+  unique `(account_id, accrual_date)` constraint, so retries and concurrent runs cannot double-post.
+  `POST /interest/accruals` runs (or backfills) a UTC date and returns a summary
+  (`accrualDate`, `accountsEvaluated`, `accountsAccrued`, `accountsSkipped`, `totalAccrued`,
+  `accruals`); future dates return 400 `FUTURE_ACCRUAL_DATE`. Audit action: `INTEREST_ACCRUAL`.
+- The scheduler runs the same job at `00:05 UTC` daily (`app.interest.accrual.cron`, enabled by
+  default; set `INTEREST_ACCRUAL_ENABLED=false` to disable). With no signed-in operator the audit
+  actor is `system`. On Render's free tier the service can sleep through the scheduled time, so
+  the console's **Run accrual** button / manual endpoint can be used after it wakes.
+
 ## The console
 
 | Route | What it does |
 | --- | --- |
 | `#/overview` | Deposits total, ledger integrity, recent postings, quick actions |
 | `#/accounts` | Searchable account list; open an account inline |
-| `#/accounts/{id}` | Account hero with balance/available/held, statement, deposit/withdraw/adjust actions, holds, lifecycle controls |
+| `#/accounts/{id}` | Account hero with balance/available/held, statement, deposit/withdraw/adjust actions, holds, fees & interest controls, lifecycle controls |
 | `#/transfer` | Transfer form with an `Idempotency-Key`, then a "Replay same key" proof |
 | `#/customers` | Customers, their accounts, create customer / open account |
 | `#/ledger` | Journal entries with expandable lines, reason codes, reversal links and reverse/void action, plus the GL chart |
-| `#/reports` | Trial balance with debit/credit totals and a JSON download |
+| `#/reports` | Trial balance with debit/credit totals and JSON download, plus interest accrual history and manual run |
 | `#/api` | Live health JSON and the endpoint index |
 
 - **Zero build.** Plain HTML/CSS/JS in `src/main/resources/static`, hash routing, no bundler.
@@ -289,9 +318,10 @@ src/main/java/com/aastha/banking
 ├── config/    clock, security filter chain, embedded PostgreSQL (local profile)
 ├── customer/  customer CRUD
 ├── health/    GET /api/v1/health
-├── ledger/    GL chart, journal, deposits, withdrawals, transfers, reversals, adjustments, idempotency
+├── interest/  daily savings interest accrual + scheduler
+├── ledger/    GL chart, journal, deposits, withdrawals, transfers, reversals, adjustments, fees, idempotency
 └── report/    trial balance
-src/main/resources/db/migration   Flyway schema, chart of accounts, users + audit log, reversals + adjustments, lifecycle + holds
+src/main/resources/db/migration   Flyway schema, chart of accounts, users + audit log, reversals + adjustments, lifecycle + holds, fees + interest accruals
 src/main/resources/static         zero-build console (index.html, assets/app.css, app.js)
 desktop/                          Tauri shell for the Windows app (splash page, icons, config)
 Dockerfile, render.yaml           container image + free Render blueprint
@@ -311,14 +341,15 @@ Dockerfile, render.yaml           container image + free Render blueprint
 - [x] Phase 1a: DB users + roles (ADMIN/TELLER/AUDITOR), cookie sessions, audit trail
 - [x] Phase 2a: reversals/voids and manual adjustments with reason codes
 - [x] Phase 2b: freeze/unfreeze/dormant/close lifecycle and available-balance holds
+- [x] Phase 2c: fee postings, savings interest rates and daily accrual scheduler
 - [ ] Phase 1b: 2FA, lockout, password reset, user management UI
-- [ ] Phase 2c: fees/interest accrual, limits, statements, richer reports
+- [ ] Phase 2d: limits/role-aware controls, search/pagination/filter, statements, richer reports
 - [ ] Loans and cards
 
 ### Sensible next increments
 
-1. **Fees and interest** — post to `4000` / `5000` through the same journal, never by editing balances.
-2. **Reconciliation** — a daily job comparing `2000` control total to the sum of customer sub-accounts.
-3. **Phase 1b auth hardening** — 2FA, login lockout, password reset, users/audit screens in the console.
-4. **Observability** — Actuator health/metrics, structured logs, request ids.
-5. **Load tests** — prove the lock ordering under sustained concurrent transfers.
+1. **Transaction limits and role-aware controls** — per-transaction and daily limits, plus UI hiding of actions a role cannot perform.
+2. **Statements and reports** — CSV/PDF account statements, filters and pagination, richer revenue/interest reports.
+3. **Reconciliation** — a daily job comparing `2000` control total to the sum of customer sub-accounts.
+4. **Phase 1b auth hardening** — 2FA, login lockout, password reset, users/audit screens in the console.
+5. **Observability and load tests** — Actuator health/metrics, structured logs, request ids, sustained concurrency tests.

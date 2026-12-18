@@ -127,6 +127,16 @@ class RolesAndAuditIntegrationTests {
 		ResponseEntity<Map<String, Object>> tellerUnfreeze = post("/api/v1/accounts/" + accountId + "/unfreeze",
 				Map.of("reason", "Teller review done"), tellerCookie);
 		assertThat(tellerUnfreeze.getStatusCode().value()).isEqualTo(200);
+		ResponseEntity<Map<String, Object>> tellerFee = post("/api/v1/accounts/" + accountId + "/fees",
+				Map.of("amount", 5, "description", "Teller fee"), tellerCookie);
+		assertThat(tellerFee.getStatusCode().value()).isEqualTo(201);
+		String savingsId = openAccountOfType(this.adminCookie, customer.get("id").toString(), "SAVINGS");
+		ResponseEntity<Map<String, Object>> tellerRate = patch("/api/v1/accounts/" + savingsId + "/interest-rate",
+				Map.of("annualRatePercent", 2.5), tellerCookie);
+		assertThat(tellerRate.getStatusCode().value()).isEqualTo(200);
+		ResponseEntity<Map<String, Object>> tellerAccrual = post("/api/v1/interest/accruals",
+				Map.of("date", java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString()), tellerCookie);
+		assertThat(tellerAccrual.getStatusCode().value()).isEqualTo(200);
 
 		assertThat(getList("/api/v1/customers", tellerCookie).getStatusCode().value()).isEqualTo(200);
 		ResponseEntity<Map<String, Object>> tellerAudit = get("/api/v1/audit-logs", tellerCookie);
@@ -178,6 +188,18 @@ class RolesAndAuditIntegrationTests {
 		assertThat(auditorRelease.getBody()).containsEntry("code", "FORBIDDEN");
 		assertThat(getList("/api/v1/accounts/" + accountId + "/holds", auditorCookie).getStatusCode().value())
 			.isEqualTo(200);
+		assertThat(getList("/api/v1/interest/accruals", auditorCookie).getStatusCode().value()).isEqualTo(200);
+		ResponseEntity<Map<String, Object>> auditorFee = post("/api/v1/accounts/" + accountId + "/fees",
+				Map.of("amount", 5), auditorCookie);
+		assertThat(auditorFee.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorFee.getBody()).containsEntry("code", "FORBIDDEN");
+		ResponseEntity<Map<String, Object>> auditorRate = patch("/api/v1/accounts/" + savingsId + "/interest-rate",
+				Map.of("annualRatePercent", 3.5), auditorCookie);
+		assertThat(auditorRate.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorRate.getBody()).containsEntry("code", "FORBIDDEN");
+		ResponseEntity<Map<String, Object>> auditorAccrual = post("/api/v1/interest/accruals", Map.of(), auditorCookie);
+		assertThat(auditorAccrual.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorAccrual.getBody()).containsEntry("code", "FORBIDDEN");
 	}
 
 	@Test
@@ -291,8 +313,12 @@ class RolesAndAuditIntegrationTests {
 	}
 
 	private String openAccount(String cookie, String customerId) {
+		return openAccountOfType(cookie, customerId, "CHECKING");
+	}
+
+	private String openAccountOfType(String cookie, String customerId, String type) {
 		ResponseEntity<Map<String, Object>> response = post("/api/v1/accounts",
-				Map.of("customerId", customerId, "type", "CHECKING", "currency", "INR"), cookie);
+				Map.of("customerId", customerId, "type", type, "currency", "INR"), cookie);
 		assertThat(response.getStatusCode().value()).isEqualTo(201);
 		return response.getBody().get("id").toString();
 	}
