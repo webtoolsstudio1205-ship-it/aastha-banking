@@ -164,6 +164,9 @@ the JVM. `render.yaml` describes the whole setup.
    the service's Environment settings (or in `render.yaml`) to use your own credentials.
 3. Render builds the `Dockerfile` (which activates the `postgres` profile), checks
    `/api/v1/health` and serves the console at `https://<service-name>.onrender.com`.
+4. Pushes to `main` are deployed automatically once the `ci` workflow passes: the `deploy` job
+   calls the Render API using the repository secret `RENDER_API_KEY` and variable
+   `RENDER_SERVICE_ID`.
 
 The container sets `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70 -XX:+UseSerialGC` so it fits the
 512 MB free instance, and listens on `$PORT` (`server.port=${PORT:8080}`).
