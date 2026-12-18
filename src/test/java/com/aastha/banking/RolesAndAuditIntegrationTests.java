@@ -117,6 +117,16 @@ class RolesAndAuditIntegrationTests {
 				"/api/v1/accounts/" + accountId + "/adjustments",
 				Map.of("direction", "CREDIT", "amount", 10, "reasonCode", "CUSTOMER_REQUEST"), tellerCookie);
 		assertThat(tellerAdjustment.getStatusCode().value()).isEqualTo(201);
+		ResponseEntity<Map<String, Object>> tellerHold = post("/api/v1/accounts/" + accountId + "/holds",
+				Map.of("amount", 10, "reason", "Teller hold"), tellerCookie);
+		assertThat(tellerHold.getStatusCode().value()).isEqualTo(201);
+		ResponseEntity<Map<String, Object>> tellerFreeze = post("/api/v1/accounts/" + accountId + "/freeze",
+				Map.of("reason", "Teller review"), tellerCookie);
+		assertThat(tellerFreeze.getStatusCode().value()).isEqualTo(200);
+		assertThat(tellerFreeze.getBody()).containsEntry("status", "FROZEN");
+		ResponseEntity<Map<String, Object>> tellerUnfreeze = post("/api/v1/accounts/" + accountId + "/unfreeze",
+				Map.of("reason", "Teller review done"), tellerCookie);
+		assertThat(tellerUnfreeze.getStatusCode().value()).isEqualTo(200);
 
 		assertThat(getList("/api/v1/customers", tellerCookie).getStatusCode().value()).isEqualTo(200);
 		ResponseEntity<Map<String, Object>> tellerAudit = get("/api/v1/audit-logs", tellerCookie);
@@ -152,6 +162,22 @@ class RolesAndAuditIntegrationTests {
 				Map.of("reasonCode", "OTHER"), auditorCookie);
 		assertThat(auditorReversal.getStatusCode().value()).isEqualTo(403);
 		assertThat(auditorReversal.getBody()).containsEntry("code", "FORBIDDEN");
+
+		String tellerHoldId = tellerHold.getBody().get("id").toString();
+		ResponseEntity<Map<String, Object>> auditorFreeze = post("/api/v1/accounts/" + accountId + "/freeze",
+				Map.of("reason", "No"), auditorCookie);
+		assertThat(auditorFreeze.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorFreeze.getBody()).containsEntry("code", "FORBIDDEN");
+		ResponseEntity<Map<String, Object>> auditorHold = post("/api/v1/accounts/" + accountId + "/holds",
+				Map.of("amount", 5, "reason", "No"), auditorCookie);
+		assertThat(auditorHold.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorHold.getBody()).containsEntry("code", "FORBIDDEN");
+		ResponseEntity<Map<String, Object>> auditorRelease = post("/api/v1/holds/" + tellerHoldId + "/release",
+				Map.of("reason", "No"), auditorCookie);
+		assertThat(auditorRelease.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorRelease.getBody()).containsEntry("code", "FORBIDDEN");
+		assertThat(getList("/api/v1/accounts/" + accountId + "/holds", auditorCookie).getStatusCode().value())
+			.isEqualTo(200);
 	}
 
 	@Test

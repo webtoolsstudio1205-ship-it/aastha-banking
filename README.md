@@ -26,8 +26,8 @@ cd "C:\DRIVE D\banking"
 
 The default profile starts a **real PostgreSQL server inside the JVM** (embedded, random
 port) so there is nothing to install. Flyway applies `V1__init.sql`, `V2__chart_of_accounts.sql`,
-`V3__auth_and_audit.sql` and `V4__reversals_and_adjustments.sql` on startup. Data is temporary and
-resets when the process ends.
+`V3__auth_and_audit.sql`, `V4__reversals_and_adjustments.sql` and
+`V5__account_lifecycle_and_holds.sql` on startup. Data is temporary and resets when the process ends.
 
 ```powershell
 curl.exe http://localhost:8080/api/v1/health
@@ -90,7 +90,9 @@ Tests start their own embedded PostgreSQL, boot the full app on a random port an
 over HTTP: deposits/withdrawals, insufficient funds, statement, transfer replay,
 concurrent withdrawals, balanced trial balance, cookie login/logout, role enforcement,
 user management, reversal/void entries, manual adjustments with reason codes, overdraft
-behaviour, reversal links and audit rows for money movements and failed logins.
+behaviour, reversal links, account freeze/unfreeze/dormant/reactivate/close transitions,
+available-balance holds and concurrent hold-vs-withdrawal races, and audit rows for money
+movements and failed logins.
 
 ## API
 
@@ -113,9 +115,17 @@ Base path `/api/v1`. Errors are RFC 9457 problem responses with a stable `code` 
 | POST | `/accounts` | Open an account (also creates its GL sub-account) |
 | GET | `/accounts/{id}` | Account + current balance |
 | GET | `/accounts` | List all accounts (optional `?customerId=`) |
-| GET | `/accounts/{id}/statement` | Ledger-derived statement with running balance |
+| GET | `/accounts/{id}/statement` | Ledger-derived statement with running balance, held amount and available balance |
+| POST | `/accounts/{id}/freeze` | Freeze an `ACTIVE` account `{reason}` |
+| POST | `/accounts/{id}/unfreeze` | Unfreeze a `FROZEN` account `{reason}` |
+| POST | `/accounts/{id}/dormant` | Mark an `ACTIVE` account `DORMANT` `{reason}` |
+| POST | `/accounts/{id}/reactivate` | Reactivate a `DORMANT` account `{reason}` |
+| POST | `/accounts/{id}/close` | Close a zero-balance account with no active holds `{reason}` |
+| GET | `/accounts/{id}/holds` | List holds on an account (newest first) |
+| POST | `/accounts/{id}/holds` | Place a hold `{amount, reason}` against available balance |
+| POST | `/holds/{holdId}/release` | Release an active hold `{reason?}` |
 | POST | `/accounts/{id}/deposits` | Deposit cash |
-| POST | `/accounts/{id}/withdrawals` | Withdraw cash (409 if funds are insufficient) |
+| POST | `/accounts/{id}/withdrawals` | Withdraw cash against available balance (409 if insufficient) |
 | POST | `/accounts/{id}/adjustments` | Manual credit or debit adjustment `{direction, amount, reasonCode, description?}` |
 | POST | `/transfers` | Transfer between accounts, optional `Idempotency-Key` header |
 | GET | `/gl/accounts` | Chart of accounts |
@@ -186,13 +196,32 @@ a transfer posts `DEBIT from / CREDIT to`. The trial balance therefore always ba
   Journal-entry responses include `reasonCode`, `reversalOfEntryId`, `reversedByEntryId` and
   `reversedByReference` so the console can show reversal links.
 
+**Account lifecycle and holds** separate ledger balance from spendable funds:
+
+- Statuses are `ACTIVE`, `FROZEN`, `DORMANT` and terminal `CLOSED`. Transitions are
+  `ACTIVE -> FROZEN|DORMANT|CLOSED`, `FROZEN -> ACTIVE|CLOSED`, `DORMANT -> ACTIVE|CLOSED`
+  and every transition needs a reason. Invalid transitions return 409 `INVALID_ACCOUNT_STATUS`
+  and closing twice returns 409 `ACCOUNT_ALREADY_CLOSED`. Every status change writes an audit
+  row (`ACCOUNT_FROZEN`, `ACCOUNT_UNFROZEN`, `ACCOUNT_MARKED_DORMANT`, `ACCOUNT_REACTIVATED`,
+  `ACCOUNT_CLOSED`).
+- Only `ACTIVE` accounts accept deposits, withdrawals, transfers, adjustments, holds and
+  reversals; other statuses return 409 `ACCOUNT_NOT_ACTIVE`. Closing requires no active holds
+  (409 `ACTIVE_HOLDS_EXIST`) and a zero ledger balance (409 `ACCOUNT_BALANCE_NOT_ZERO`).
+  Closing is terminal and rejects all later movements and status changes.
+- Holds reserve funds without posting a journal entry: `availableBalance = balance - sum(active
+  holds)`. Account views and statements expose `balance`, `heldAmount` and `availableBalance`.
+  Withdrawals, outgoing transfers, debit adjustments and new holds test available balance and
+  return 409 `INSUFFICIENT_FUNDS` when it is too low. Holds lock the account row, so they
+  serialize with postings; releasing a hold is one-way (409 `HOLD_ALREADY_RELEASED` on retry).
+  Audit actions are `HOLD_PLACED` and `HOLD_RELEASED`.
+
 ## The console
 
 | Route | What it does |
 | --- | --- |
 | `#/overview` | Deposits total, ledger integrity, recent postings, quick actions |
 | `#/accounts` | Searchable account list; open an account inline |
-| `#/accounts/{id}` | Account hero, statement with running balance, deposit/withdraw/adjust actions |
+| `#/accounts/{id}` | Account hero with balance/available/held, statement, deposit/withdraw/adjust actions, holds, lifecycle controls |
 | `#/transfer` | Transfer form with an `Idempotency-Key`, then a "Replay same key" proof |
 | `#/customers` | Customers, their accounts, create customer / open account |
 | `#/ledger` | Journal entries with expandable lines, reason codes, reversal links and reverse/void action, plus the GL chart |
@@ -262,7 +291,7 @@ src/main/java/com/aastha/banking
 ├── health/    GET /api/v1/health
 ├── ledger/    GL chart, journal, deposits, withdrawals, transfers, reversals, adjustments, idempotency
 └── report/    trial balance
-src/main/resources/db/migration   Flyway schema, chart of accounts, users + audit log, reversals + adjustments
+src/main/resources/db/migration   Flyway schema, chart of accounts, users + audit log, reversals + adjustments, lifecycle + holds
 src/main/resources/static         zero-build console (index.html, assets/app.css, app.js)
 desktop/                          Tauri shell for the Windows app (splash page, icons, config)
 Dockerfile, render.yaml           container image + free Render blueprint
@@ -281,8 +310,9 @@ Dockerfile, render.yaml           container image + free Render blueprint
 - [x] Operator console (overview, accounts, transfer, customers, ledger, trial balance, API)
 - [x] Phase 1a: DB users + roles (ADMIN/TELLER/AUDITOR), cookie sessions, audit trail
 - [x] Phase 2a: reversals/voids and manual adjustments with reason codes
+- [x] Phase 2b: freeze/unfreeze/dormant/close lifecycle and available-balance holds
 - [ ] Phase 1b: 2FA, lockout, password reset, user management UI
-- [ ] Phase 2: holds, fees/interest, limits, statements, richer reports
+- [ ] Phase 2c: fees/interest accrual, limits, statements, richer reports
 - [ ] Loans and cards
 
 ### Sensible next increments

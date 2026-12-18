@@ -1997,6 +1997,14 @@ select.input {
 	line-height: 1.5;
 }
 
+.status-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 14px;
+}
+
 .form-note {
 	display: flex;
 	align-items: flex-start;

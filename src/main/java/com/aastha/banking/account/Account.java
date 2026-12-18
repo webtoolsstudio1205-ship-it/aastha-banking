@@ -98,4 +98,8 @@ public class Account {
 		return this.status == AccountStatus.ACTIVE;
 	}
 
+	public void changeStatus(AccountStatus status) {
+		this.status = status;
+	}
+
 }

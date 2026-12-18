@@ -4,8 +4,10 @@ import java.util.List;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -51,11 +53,39 @@ public class AccountController {
 		return this.accountService.statement(id);
 	}
 
+	@PostMapping("/{id}/freeze")
+	public AccountView freeze(@PathVariable UUID id, @Valid @RequestBody StatusChangeRequest request) {
+		return this.accountService.freeze(id, request.reason());
+	}
+
+	@PostMapping("/{id}/unfreeze")
+	public AccountView unfreeze(@PathVariable UUID id, @Valid @RequestBody StatusChangeRequest request) {
+		return this.accountService.unfreeze(id, request.reason());
+	}
+
+	@PostMapping("/{id}/dormant")
+	public AccountView markDormant(@PathVariable UUID id, @Valid @RequestBody StatusChangeRequest request) {
+		return this.accountService.markDormant(id, request.reason());
+	}
+
+	@PostMapping("/{id}/reactivate")
+	public AccountView reactivate(@PathVariable UUID id, @Valid @RequestBody StatusChangeRequest request) {
+		return this.accountService.reactivate(id, request.reason());
+	}
+
+	@PostMapping("/{id}/close")
+	public AccountView close(@PathVariable UUID id, @Valid @RequestBody StatusChangeRequest request) {
+		return this.accountService.close(id, request.reason());
+	}
+
 	public record OpenAccountRequest(
 			@NotNull UUID customerId,
 			@NotNull AccountType type,
 			@Pattern(regexp = "^[A-Z]{3}$", message = "currency must be a 3-letter uppercase ISO code")
 			String currency) {
+	}
+
+	public record StatusChangeRequest(@NotBlank @Size(max = 200) String reason) {
 	}
 
 }

@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.aastha.banking.account.Account;
+import com.aastha.banking.account.AccountHoldRepository;
 import com.aastha.banking.account.AccountRepository;
 import com.aastha.banking.audit.AuditService;
 import com.aastha.banking.common.ApiException;
@@ -25,16 +27,19 @@ public class LedgerService {
 
 	private final AccountRepository accounts;
 
+	private final AccountHoldRepository holds;
+
 	private final JdbcTemplate jdbc;
 
 	private final AuditService audit;
 
 	private final Clock clock;
 
-	public LedgerService(JournalEntryRepository entries, AccountRepository accounts, JdbcTemplate jdbc,
-			AuditService audit, Clock clock) {
+	public LedgerService(JournalEntryRepository entries, AccountRepository accounts, AccountHoldRepository holds,
+			JdbcTemplate jdbc, AuditService audit, Clock clock) {
 		this.entries = entries;
 		this.accounts = accounts;
+		this.holds = holds;
 		this.jdbc = jdbc;
 		this.audit = audit;
 		this.clock = clock;
@@ -43,6 +48,7 @@ public class LedgerService {
 	@Transactional
 	public Posting deposit(UUID accountId, BigDecimal amount, String description) {
 		Account account = lockAccount(accountId);
+		requireActive(account);
 		JournalEntry entry = post(UUID.randomUUID(), account, JournalKind.DEPOSIT, "DEP", description,
 				GlCodes.CASH, account.getGlCode(), amount, null);
 		this.audit.record("DEPOSIT", "JOURNAL_ENTRY", entry.getId(), amount, account.getCurrency(),
@@ -54,10 +60,12 @@ public class LedgerService {
 	@Transactional
 	public Posting withdraw(UUID accountId, BigDecimal amount, String description) {
 		Account account = lockAccount(accountId);
+		requireActive(account);
 		BigDecimal balance = this.accounts.balanceOf(account.getGlCode());
-		if (balance.compareTo(amount) < 0) {
+		BigDecimal available = availableBalance(account);
+		if (available.compareTo(amount) < 0) {
 			throw ApiException.conflict("INSUFFICIENT_FUNDS",
-					"Account " + account.getAccountNumber() + " has " + balance + " available, requested " + amount);
+					"Account " + account.getAccountNumber() + " has " + available + " available, requested " + amount);
 		}
 		JournalEntry entry = post(UUID.randomUUID(), account, JournalKind.WITHDRAWAL, "WDR", description,
 				account.getGlCode(), GlCodes.CASH, amount, null);
@@ -94,6 +102,20 @@ public class LedgerService {
 					"Journal entry " + original.getReference() + " has already been reversed");
 		}
 
+		// Lock every customer account touched by the original (in id order) so a
+		// reversal cannot race a freeze, closure or balance movement.
+		List<UUID> affectedAccountIds = original.getLines().stream()
+			.map(JournalLine::getGlCode)
+			.distinct()
+			.map(this.accounts::findByGlCode)
+			.flatMap(Optional::stream)
+			.map(Account::getId)
+			.sorted()
+			.toList();
+		for (UUID accountId : affectedAccountIds) {
+			requireActive(lockAccount(accountId));
+		}
+
 		Instant now = Instant.now(this.clock);
 		String note = trimToNull(description);
 		String reversalDescription = "Reversal of " + original.getReference()
@@ -125,6 +147,7 @@ public class LedgerService {
 			throw ApiException.badRequest("DIRECTION_REQUIRED", "direction is required");
 		}
 		Account account = lockAccount(accountId);
+		requireActive(account);
 		BigDecimal money = amount.setScale(2);
 
 		String debitGl;
@@ -136,10 +159,10 @@ public class LedgerService {
 		else {
 			debitGl = account.getGlCode();
 			creditGl = GlCodes.ADJUSTMENT_SUSPENSE;
-			BigDecimal balance = this.accounts.balanceOf(account.getGlCode());
-			if (balance.compareTo(money) < 0) {
+			BigDecimal available = availableBalance(account);
+			if (available.compareTo(money) < 0) {
 				throw ApiException.conflict("INSUFFICIENT_FUNDS",
-						"Account " + account.getAccountNumber() + " has " + balance + " available, requested "
+						"Account " + account.getAccountNumber() + " has " + available + " available, requested "
 								+ money);
 			}
 		}
@@ -170,10 +193,7 @@ public class LedgerService {
 	/** Creates and persists an entry that debits {@code debitGl} and credits {@code creditGl}. */
 	JournalEntry post(UUID entryId, Account account, JournalKind kind, String prefix, String description,
 			String debitGl, String creditGl, BigDecimal amount, String reasonCode) {
-		if (!account.isActive()) {
-			throw ApiException.conflict("ACCOUNT_NOT_ACTIVE",
-					"Account " + account.getAccountNumber() + " is " + account.getStatus());
-		}
+		requireActive(account);
 		Instant now = Instant.now(this.clock);
 		JournalEntry entry = new JournalEntry(entryId, nextReference(prefix), kind, description, now, null,
 				reasonCode);
@@ -186,6 +206,19 @@ public class LedgerService {
 	Account lockAccount(UUID accountId) {
 		return this.accounts.findByIdForUpdate(accountId)
 			.orElseThrow(() -> ApiException.notFound("Account " + accountId + " not found"));
+	}
+
+	private static void requireActive(Account account) {
+		if (!account.isActive()) {
+			throw ApiException.conflict("ACCOUNT_NOT_ACTIVE",
+					"Account " + account.getAccountNumber() + " is " + account.getStatus());
+		}
+	}
+
+	private BigDecimal availableBalance(Account account) {
+		BigDecimal balance = this.accounts.balanceOf(account.getGlCode());
+		BigDecimal held = this.holds.activeTotal(account.getId()).setScale(2);
+		return balance.subtract(held);
 	}
 
 	String nextReference(String prefix) {

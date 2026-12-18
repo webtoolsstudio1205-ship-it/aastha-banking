@@ -122,6 +122,8 @@ const state = {
 	error: null,
 	statement: null,
 	statementId: null,
+	holds: [],
+	holdsId: null,
 	lastTransfer: null,
 	ledgerTab: 'journal',
 	openEntry: null,
@@ -263,6 +265,9 @@ async function signOut() {
 	state.trial = null;
 	state.health = null;
 	state.statement = null;
+	state.statementId = null;
+	state.holds = [];
+	state.holdsId = null;
 	state.lastTransfer = null;
 	state.loading = true;
 	showSignIn('Signed out.', 'info');
@@ -362,7 +367,7 @@ const reasonOptions = (selected = '') => Object.keys(REASON_LABELS)
 	.join('');
 
 function statusPill(status) {
-	const tone = status === 'ACTIVE' ? 'ok' : status === 'FROZEN' ? 'warn' : 'neutral';
+	const tone = status === 'ACTIVE' ? 'ok' : status === 'FROZEN' ? 'warn' : status === 'DORMANT' ? 'indigo' : 'neutral';
 	return `<span class="pill ${tone}">${esc(status)}</span>`;
 }
 
@@ -680,15 +685,72 @@ function bindAccountSearch() {
 
 /* ── Account detail ────────────────────────────────────────────────────── */
 
+function holdsMarkup(account) {
+	const holds = state.holdsId === account.id ? state.holds : [];
+	const rows = holds.length
+		? holds.map((hold) => `<tr>
+			<td><span class="cell-title">${esc(hold.reason)}</span><span class="cell-sub mono">${esc(String(hold.id).slice(0, 8))} · ${formatDate(hold.createdAt, true)}</span></td>
+			<td class="num"><strong>${money(hold.amount, account.currency)}</strong></td>
+			<td><span class="pill ${hold.status === 'ACTIVE' ? 'warn' : 'ok'}">${esc(hold.status)}</span></td>
+			<td class="num">${hold.status === 'ACTIVE' && account.status !== 'CLOSED'
+				? `<button class="btn btn-tint btn-sm" data-action="release-hold" data-id="${esc(hold.id)}" data-account="${esc(account.id)}">${icon('check')} Release</button>`
+				: hold.releasedAt ? `<span class="cell-sub">${formatDate(hold.releasedAt, true)}</span>` : ''}</td>
+		</tr>`).join('')
+		: `<tr><td class="table-empty" colspan="4">No holds placed on this account.</td></tr>`;
+
+	return `<section class="card">
+		<div class="card-head">
+			<div><h2 class="card-title">Holds</h2><p class="card-sub">Reserved funds lower available balance without posting a journal entry.</p></div>
+			${account.status === 'ACTIVE' ? `<button class="btn btn-primary btn-sm" data-action="place-hold" data-id="${esc(account.id)}">${icon('lock')} Place hold</button>` : ''}
+		</div>
+		<div class="table-wrap"><table class="table">
+			<thead><tr><th>Reason</th><th class="num">Amount</th><th>Status</th><th class="num">Action</th></tr></thead>
+			<tbody>${rows}</tbody>
+		</table></div>
+	</section>`;
+}
+
+function statusControlsMarkup(account) {
+	const status = account.status;
+	let note;
+	let actions = '';
+	if (status === 'ACTIVE') {
+		note = 'Active accounts can post all movements and receive holds.';
+		actions = `<button class="btn btn-tint" data-action="freeze-account" data-id="${esc(account.id)}">${icon('lock')} Freeze</button>
+			<button class="btn btn-tint" data-action="dormant-account" data-id="${esc(account.id)}">${icon('moon')} Mark dormant</button>
+			<button class="btn btn-ghost" data-action="close-account" data-id="${esc(account.id)}">${icon('x')} Close</button>`;
+	} else if (status === 'FROZEN') {
+		note = 'Frozen accounts reject deposits, withdrawals, transfers, adjustments, holds and reversals.';
+		actions = `<button class="btn btn-primary" data-action="unfreeze-account" data-id="${esc(account.id)}">${icon('shield')} Unfreeze</button>
+			<button class="btn btn-ghost" data-action="close-account" data-id="${esc(account.id)}">${icon('x')} Close</button>`;
+	} else if (status === 'DORMANT') {
+		note = 'Dormant accounts reject movements until reactivated.';
+		actions = `<button class="btn btn-primary" data-action="reactivate-account" data-id="${esc(account.id)}">${icon('sun')} Reactivate</button>
+			<button class="btn btn-ghost" data-action="close-account" data-id="${esc(account.id)}">${icon('x')} Close</button>`;
+	} else {
+		note = 'Closed accounts are terminal. No further movements, holds or reversals can post.';
+	}
+	return `<section class="card">
+		<div class="card-head">
+			<div><h2 class="card-title">Account status</h2><p class="card-sub">Lifecycle changes require a reason and are written to the audit trail.</p></div>
+			${statusPill(status)}
+		</div>
+		<p class="form-note">${icon('shield')} ${esc(note)}</p>
+		<div class="status-actions">${actions || `<span class="cell-sub">No further status changes available.</span>`}</div>
+	</section>`;
+}
+
 async function viewAccount(id, token) {
 	if (!id) return emptyBlock('Account not found', 'That account id is not valid.', `<a class="btn btn-primary" href="#/accounts">All accounts</a>`, 'alert');
 
 	let account = accountById(id);
 	let statement = state.statementId === id ? state.statement : null;
+	let holds = state.holdsId === id ? state.holds : null;
 
 	try {
 		if (!account) account = (await api(`/accounts/${id}`)).data;
 		if (!statement) statement = (await api(`/accounts/${id}/statement`)).data;
+		if (!holds) holds = (await api(`/accounts/${id}/holds`)).data;
 	} catch (error) {
 		if (error.status === 404) {
 			return emptyBlock('Account not found', 'It may have been removed, or the id is wrong.', `<a class="btn btn-primary" href="#/accounts">All accounts</a>`, 'alert');
@@ -700,6 +762,8 @@ async function viewAccount(id, token) {
 
 	state.statement = statement;
 	state.statementId = id;
+	state.holds = holds || [];
+	state.holdsId = id;
 
 	const title = $('#page-title');
 	if (title) title.textContent = `Account ${account.accountNumber}`;
@@ -719,21 +783,26 @@ async function viewAccount(id, token) {
 		</tr>`).join('')
 		: `<tr><td class="table-empty" colspan="6">No postings yet. Deposit money to start the statement.</td></tr>`;
 
+	const active = account.status === 'ACTIVE';
+	const heroActions = active
+		? `<button class="btn btn-primary" data-action="deposit" data-id="${esc(account.id)}">${icon('deposit')} Deposit</button>
+			<button class="btn btn-glass" data-action="withdraw" data-id="${esc(account.id)}">${icon('withdraw')} Withdraw</button>
+			<button class="btn btn-glass" data-action="adjust" data-id="${esc(account.id)}">${icon('sliders')} Adjust</button>
+			<a class="btn btn-glass" href="#/transfer">${icon('transfer')} Transfer</a>`
+		: `<span class="pill warn">${icon('lock')} ${esc(account.status)} · money actions paused</span>`;
+
 	return `<a class="back-link" href="#/accounts">${icon('arrow-left')} All accounts</a>
 	<section class="hero account-hero">
 		<div class="hero-main">
 			<span class="account-chip">${esc(account.type)} · ${esc(account.currency)}</span>
 			<div class="hero-amount">${money(account.balance, account.currency)}</div>
 			<p class="hero-sub">${esc(customerName(account.customerId))} · <span class="mono">${esc(account.accountNumber)}</span></p>
-			<div class="hero-actions">
-				<button class="btn btn-primary" data-action="deposit" data-id="${esc(account.id)}">${icon('deposit')} Deposit</button>
-				<button class="btn btn-glass" data-action="withdraw" data-id="${esc(account.id)}">${icon('withdraw')} Withdraw</button>
-				<button class="btn btn-glass" data-action="adjust" data-id="${esc(account.id)}">${icon('sliders')} Adjust</button>
-				<a class="btn btn-glass" href="#/transfer">${icon('transfer')} Transfer</a>
-			</div>
+			<div class="hero-actions">${heroActions}</div>
 		</div>
 		<div class="hero-side">
 			<div class="kv"><span>Status</span>${statusPill(account.status)}</div>
+			<div class="kv"><span>Available</span><strong>${money(account.availableBalance ?? account.balance, account.currency)}</strong></div>
+			<div class="kv"><span>Held</span><strong>${money(account.heldAmount ?? 0, account.currency)}</strong></div>
 			<div class="kv"><span>Opened</span><strong>${formatDate(account.openedAt)}</strong></div>
 			<div class="kv"><span>GL code</span><span class="mono">${esc(account.accountNumber)}</span></div>
 			<div class="kv"><span>Account ID</span><span class="mono copyable" data-action="copy" data-copy="${esc(account.id)}" title="Copy account id">${esc(account.id.slice(0, 8))}…</span></div>
@@ -743,19 +812,26 @@ async function viewAccount(id, token) {
 	<section class="card">
 		<div class="card-head">
 			<div><h2 class="card-title">Statement</h2><p class="card-sub">${plural(entries.length, 'ledger line')} · newest first</p></div>
-			<span class="pill ${account.status === 'ACTIVE' ? 'ok' : 'warn'}">${esc(account.status)}</span>
+			${statusPill(account.status)}
 		</div>
 		<div class="table-wrap"><table class="table">
 			<thead><tr><th class="hide-sm">Date</th><th>Entry</th><th>Type</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
 			<tbody>${rows}</tbody>
 		</table></div>
-	</section>`;
+	</section>
+
+	<div class="grid-2">
+		${holdsMarkup(account)}
+		${statusControlsMarkup(account)}
+	</div>`;
 }
 
 /* ── Transfer ──────────────────────────────────────────────────────────── */
 
-function accountOptions(selectedId) {
-	return state.accounts.map((account) => `<option value="${esc(account.id)}" ${account.id === selectedId ? 'selected' : ''}>${esc(account.accountNumber)} · ${esc(customerName(account.customerId))} — ${money(account.balance, account.currency)}</option>`).join('');
+const activeAccounts = () => state.accounts.filter((account) => account.status === 'ACTIVE');
+
+function accountOptions(selectedId, accounts = activeAccounts()) {
+	return accounts.map((account) => `<option value="${esc(account.id)}" ${account.id === selectedId ? 'selected' : ''}>${esc(account.accountNumber)} · ${esc(customerName(account.customerId))} — ${money(account.availableBalance ?? account.balance, account.currency)}</option>`).join('');
 }
 
 function transferResultMarkup() {
@@ -1133,9 +1209,17 @@ const ENDPOINTS = [
 	{ group: 'Accounts', method: 'GET', path: '/accounts', description: 'List every account with its balance' },
 	{ group: 'Accounts', method: 'POST', path: '/accounts', description: 'Open an account and its GL sub-account' },
 	{ group: 'Accounts', method: 'GET', path: '/accounts/{id}', description: 'Fetch one account' },
-	{ group: 'Accounts', method: 'GET', path: '/accounts/{id}/statement', description: 'Chronological statement' },
+	{ group: 'Accounts', method: 'GET', path: '/accounts/{id}/statement', description: 'Chronological statement with available balance' },
+	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/freeze', description: 'Freeze an ACTIVE account with a reason' },
+	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/unfreeze', description: 'Unfreeze a FROZEN account with a reason' },
+	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/dormant', description: 'Mark an ACTIVE account DORMANT with a reason' },
+	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/reactivate', description: 'Reactivate a DORMANT account with a reason' },
+	{ group: 'Accounts', method: 'POST', path: '/accounts/{id}/close', description: 'Close a zero-balance account with no active holds' },
+	{ group: 'Holds', method: 'GET', path: '/accounts/{id}/holds', description: 'List holds on an account' },
+	{ group: 'Holds', method: 'POST', path: '/accounts/{id}/holds', description: 'Reserve available balance without posting to the ledger' },
+	{ group: 'Holds', method: 'POST', path: '/holds/{holdId}/release', description: 'Release an ACTIVE hold' },
 	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/deposits', description: 'Post a deposit' },
-	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/withdrawals', description: 'Post a withdrawal' },
+	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/withdrawals', description: 'Post a withdrawal against available balance' },
 	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/adjustments', description: 'Manual credit or debit adjustment with a reason code' },
 	{ group: 'Money movement', method: 'POST', path: '/transfers', description: 'Transfer funds with an Idempotency-Key' },
 	{ group: 'Books', method: 'GET', path: '/journal-entries?limit=50', description: 'Recent journal entries with lines and reversal links' },
@@ -1267,6 +1351,27 @@ function onGlobalClick(event) {
 			break;
 		case 'reverse-entry':
 			openReversalModal(target.dataset.id);
+			break;
+		case 'freeze-account':
+			openStatusModal(target.dataset.id, 'freeze');
+			break;
+		case 'unfreeze-account':
+			openStatusModal(target.dataset.id, 'unfreeze');
+			break;
+		case 'dormant-account':
+			openStatusModal(target.dataset.id, 'dormant');
+			break;
+		case 'reactivate-account':
+			openStatusModal(target.dataset.id, 'reactivate');
+			break;
+		case 'close-account':
+			openStatusModal(target.dataset.id, 'close');
+			break;
+		case 'place-hold':
+			openHoldModal(target.dataset.id);
+			break;
+		case 'release-hold':
+			openReleaseHoldModal(target.dataset.id, target.dataset.account);
 			break;
 		case 'seed':
 			seedDemo();
@@ -1459,7 +1564,9 @@ function openMoneyModal(accountId, kind) {
 		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
 				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
 				<div class="kv"><span>Customer</span><strong>${esc(customerName(account.customerId))}</strong></div>
-				<div class="kv"><span>Available</span><strong>${money(account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Ledger balance</span><strong>${money(account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Available</span><strong>${money(account.availableBalance ?? account.balance, account.currency)}</strong></div>
+				${Number(account.heldAmount) ? `<div class="kv"><span>Held</span><strong>${money(account.heldAmount, account.currency)}</strong></div>` : ''}
 			</div>
 			<div class="field">
 				<label class="label" for="move-amount">Amount</label>
@@ -1499,7 +1606,8 @@ function openAdjustmentModal(accountId) {
 		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
 				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
 				<div class="kv"><span>Customer</span><strong>${esc(customerName(account.customerId))}</strong></div>
-				<div class="kv"><span>Current balance</span><strong>${money(account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Ledger balance</span><strong>${money(account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Available</span><strong>${money(account.availableBalance ?? account.balance, account.currency)}</strong></div>
 			</div>
 			<div class="field-row">
 				<div class="field">
@@ -1586,6 +1694,174 @@ function openReversalModal(entryId) {
 }
 
 /* ── Demo data & utility actions ──────────────────────────────────────── */
+
+const STATUS_ACTIONS = {
+	freeze: {
+		path: 'freeze',
+		title: 'Freeze account',
+		description: 'A frozen account rejects every posting, hold and reversal until it is unfrozen.',
+		submitLabel: 'Freeze account',
+		submitIcon: 'lock',
+		done: 'Account frozen'
+	},
+	unfreeze: {
+		path: 'unfreeze',
+		title: 'Unfreeze account',
+		description: 'Restores the account to ACTIVE so movements and holds can resume.',
+		submitLabel: 'Unfreeze account',
+		submitIcon: 'shield',
+		done: 'Account unfrozen'
+	},
+	dormant: {
+		path: 'dormant',
+		title: 'Mark account dormant',
+		description: 'Dormant accounts reject postings and holds until they are reactivated.',
+		submitLabel: 'Mark dormant',
+		submitIcon: 'moon',
+		done: 'Account marked dormant'
+	},
+	reactivate: {
+		path: 'reactivate',
+		title: 'Reactivate account',
+		description: 'Returns a dormant account to ACTIVE.',
+		submitLabel: 'Reactivate account',
+		submitIcon: 'sun',
+		done: 'Account reactivated'
+	},
+	close: {
+		path: 'close',
+		title: 'Close account',
+		description: 'Closing is terminal. The ledger balance must be zero and all holds must be released first.',
+		submitLabel: 'Close account',
+		submitIcon: 'x',
+		done: 'Account closed'
+	}
+};
+
+function openStatusModal(accountId, action) {
+	const account = accountById(accountId);
+	const config = STATUS_ACTIONS[action];
+	if (!account || !config) {
+		toast('Account not found.', 'error');
+		return;
+	}
+	const warning = action === 'close'
+		? `<p class="form-note">${icon('alert')} Closing cannot be undone. Closed accounts reject deposits, withdrawals, transfers, adjustments, holds and reversals.</p>`
+		: `<p class="form-note">${icon('shield')} The transition is recorded in the audit trail with your operator name and reason.</p>`;
+
+	openModal({
+		title: config.title,
+		description: config.description,
+		submitLabel: config.submitLabel,
+		submitIcon: config.submitIcon,
+		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
+				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
+				<div class="kv"><span>Customer</span><strong>${esc(customerName(account.customerId))}</strong></div>
+				<div class="kv"><span>Status</span>${statusPill(account.status)}</div>
+				<div class="kv"><span>Balance</span><strong>${money(account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Available</span><strong>${money(account.availableBalance ?? account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Held</span><strong>${money(account.heldAmount ?? 0, account.currency)}</strong></div>
+			</div>
+			<div class="field">
+				<label class="label" for="status-reason">Reason</label>
+				<input class="input" id="status-reason" name="reason" maxlength="200" placeholder="Why this status change is needed" required>
+			</div>
+			${warning}`,
+		onSubmit: async (data) => {
+			const reason = String(data.get('reason') || '').trim();
+			if (!reason) throw new Error('Reason is required.');
+			await api(`/accounts/${accountId}/${config.path}`, {
+				method: 'POST',
+				body: { reason }
+			});
+			state.statementId = null;
+			state.holdsId = null;
+			await refresh({ quiet: true });
+			toast(`${config.done}.`);
+		}
+	});
+}
+
+function openHoldModal(accountId) {
+	const account = accountById(accountId);
+	if (!account) {
+		toast('Account not found.', 'error');
+		return;
+	}
+	openModal({
+		title: 'Place hold',
+		description: 'Reserves funds without posting a journal entry. Available balance drops immediately.',
+		submitLabel: 'Place hold',
+		submitIcon: 'lock',
+		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
+				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
+				<div class="kv"><span>Customer</span><strong>${esc(customerName(account.customerId))}</strong></div>
+				<div class="kv"><span>Ledger balance</span><strong>${money(account.balance, account.currency)}</strong></div>
+				<div class="kv"><span>Available</span><strong>${money(account.availableBalance ?? account.balance, account.currency)}</strong></div>
+			</div>
+			<div class="field">
+				<label class="label" for="hold-amount">Hold amount</label>
+				<div class="input-prefix"><span class="prefix">₹</span><input class="input" id="hold-amount" name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required></div>
+			</div>
+			<div class="field">
+				<label class="label" for="hold-reason">Reason</label>
+				<input class="input" id="hold-reason" name="reason" maxlength="200" placeholder="Loan collateral, card pre-authorisation, dispute" required>
+			</div>
+			<p class="form-note">${icon('shield')} Holds reduce available balance for withdrawals, outgoing transfers, debit adjustments and further holds. The ledger balance and trial balance do not change.</p>`,
+		onSubmit: async (data) => {
+			const amount = Number(data.get('amount'));
+			const reason = String(data.get('reason') || '').trim();
+			if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
+			if (!reason) throw new Error('Reason is required.');
+			await api(`/accounts/${accountId}/holds`, {
+				method: 'POST',
+				body: { amount, reason }
+			});
+			state.statementId = null;
+			state.holdsId = null;
+			await refresh({ quiet: true });
+			toast(`Hold of ${money(amount, account.currency)} placed.`);
+		}
+	});
+}
+
+function openReleaseHoldModal(holdId, accountId) {
+	const account = accountById(accountId);
+	const hold = state.holdsId === accountId ? state.holds.find((item) => item.id === holdId) : null;
+	if (!account || !hold) {
+		toast('Hold not found. Refresh and try again.', 'error');
+		return;
+	}
+	openModal({
+		title: 'Release hold',
+		description: 'Releases the reserve and restores available balance. No journal entry is posted.',
+		submitLabel: 'Release hold',
+		submitIcon: 'check',
+		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
+				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
+				<div class="kv"><span>Hold amount</span><strong>${money(hold.amount, account.currency)}</strong></div>
+				<div class="kv"><span>Reason</span><strong>${esc(hold.reason)}</strong></div>
+				<div class="kv"><span>Placed</span><strong>${formatDate(hold.createdAt, true)}</strong></div>
+			</div>
+			<div class="field">
+				<label class="label" for="release-reason">Release note (optional)</label>
+				<input class="input" id="release-reason" name="reason" maxlength="200" placeholder="Why the hold is being released">
+			</div>
+			<p class="form-note">${icon('shield')} A released hold cannot be released again.</p>`,
+		onSubmit: async (data) => {
+			const reason = String(data.get('reason') || '').trim();
+			await api(`/holds/${holdId}/release`, {
+				method: 'POST',
+				body: reason ? { reason } : {}
+			});
+			state.statementId = null;
+			state.holdsId = null;
+			await refresh({ quiet: true });
+			const updated = accountById(accountId);
+			toast(`Hold released · available ${money(updated?.availableBalance ?? 0, account.currency)}.`);
+		}
+	});
+}
 
 async function seedDemo() {
 	const buttons = $$('[data-action="seed"]');

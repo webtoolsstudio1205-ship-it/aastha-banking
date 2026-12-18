@@ -31,6 +31,8 @@ public class AccountService {
 
 	private final GlAccountRepository glAccounts;
 
+	private final AccountHoldRepository holds;
+
 	private final JdbcTemplate jdbc;
 
 	private final AuditService audit;
@@ -38,10 +40,11 @@ public class AccountService {
 	private final Clock clock;
 
 	public AccountService(AccountRepository accounts, CustomerRepository customers, GlAccountRepository glAccounts,
-			JdbcTemplate jdbc, AuditService audit, Clock clock) {
+			AccountHoldRepository holds, JdbcTemplate jdbc, AuditService audit, Clock clock) {
 		this.accounts = accounts;
 		this.customers = customers;
 		this.glAccounts = glAccounts;
+		this.holds = holds;
 		this.jdbc = jdbc;
 		this.audit = audit;
 		this.clock = clock;
@@ -67,20 +70,20 @@ public class AccountService {
 				currency, AccountStatus.ACTIVE, now));
 		this.audit.record("ACCOUNT_OPENED", "ACCOUNT", account.getId(), null, account.getCurrency(),
 				"Opened " + type + " account " + accountNumber);
-		return AccountView.of(account, BigDecimal.ZERO.setScale(2));
+		return AccountView.of(account, BigDecimal.ZERO.setScale(2), BigDecimal.ZERO.setScale(2));
 	}
 
 	@Transactional(readOnly = true)
 	public AccountView get(UUID id) {
 		Account account = this.accounts.findById(id)
 				.orElseThrow(() -> ApiException.notFound("Account " + id + " not found"));
-		return AccountView.of(account, balance(account));
+		return toView(account);
 	}
 
 	/** Every account with its ledger-derived balance, for the console dashboard. */
 	@Transactional(readOnly = true)
 	public List<AccountView> list() {
-		return this.accounts.findAll().stream().map(account -> AccountView.of(account, balance(account))).toList();
+		return this.accounts.findAll().stream().map(this::toView).toList();
 	}
 
 	@Transactional(readOnly = true)
@@ -88,8 +91,83 @@ public class AccountService {
 		if (!this.customers.existsById(customerId)) {
 			throw ApiException.notFound("Customer " + customerId + " not found");
 		}
-		return this.accounts.findByCustomerId(customerId).stream()
-				.map(account -> AccountView.of(account, balance(account))).toList();
+		return this.accounts.findByCustomerId(customerId).stream().map(this::toView).toList();
+	}
+
+	@Transactional
+	public AccountView freeze(UUID id, String reason) {
+		String cleanReason = requireReason(reason);
+		Account account = lockAccount(id);
+		if (account.getStatus() != AccountStatus.ACTIVE) {
+			throw invalidStatus(account, "freeze");
+		}
+		account.changeStatus(AccountStatus.FROZEN);
+		return saveTransition(account, "ACCOUNT_FROZEN",
+				"Froze account " + account.getAccountNumber() + ": " + cleanReason);
+	}
+
+	@Transactional
+	public AccountView unfreeze(UUID id, String reason) {
+		String cleanReason = requireReason(reason);
+		Account account = lockAccount(id);
+		if (account.getStatus() != AccountStatus.FROZEN) {
+			throw invalidStatus(account, "unfreeze");
+		}
+		account.changeStatus(AccountStatus.ACTIVE);
+		return saveTransition(account, "ACCOUNT_UNFROZEN",
+				"Unfroze account " + account.getAccountNumber() + ": " + cleanReason);
+	}
+
+	@Transactional
+	public AccountView markDormant(UUID id, String reason) {
+		String cleanReason = requireReason(reason);
+		Account account = lockAccount(id);
+		if (account.getStatus() != AccountStatus.ACTIVE) {
+			throw invalidStatus(account, "mark dormant");
+		}
+		account.changeStatus(AccountStatus.DORMANT);
+		return saveTransition(account, "ACCOUNT_MARKED_DORMANT",
+				"Marked account " + account.getAccountNumber() + " dormant: " + cleanReason);
+	}
+
+	@Transactional
+	public AccountView reactivate(UUID id, String reason) {
+		String cleanReason = requireReason(reason);
+		Account account = lockAccount(id);
+		if (account.getStatus() != AccountStatus.DORMANT) {
+			throw invalidStatus(account, "reactivate");
+		}
+		account.changeStatus(AccountStatus.ACTIVE);
+		return saveTransition(account, "ACCOUNT_REACTIVATED",
+				"Reactivated account " + account.getAccountNumber() + ": " + cleanReason);
+	}
+
+	/**
+	 * Closing is terminal. The account row lock serializes this check with any
+	 * movement trying to land on the account, and closing requires no active holds
+	 * and a zero ledger balance.
+	 */
+	@Transactional
+	public AccountView close(UUID id, String reason) {
+		String cleanReason = requireReason(reason);
+		Account account = lockAccount(id);
+		if (account.getStatus() == AccountStatus.CLOSED) {
+			throw ApiException.conflict("ACCOUNT_ALREADY_CLOSED",
+					"Account " + account.getAccountNumber() + " is already closed");
+		}
+		if (this.holds.countByAccountIdAndStatus(account.getId(), HoldStatus.ACTIVE) > 0) {
+			throw ApiException.conflict("ACTIVE_HOLDS_EXIST",
+					"Release active holds on account " + account.getAccountNumber() + " before closing");
+		}
+		BigDecimal balance = this.accounts.balanceOf(account.getGlCode());
+		if (balance.compareTo(BigDecimal.ZERO) != 0) {
+			throw ApiException.conflict("ACCOUNT_BALANCE_NOT_ZERO",
+					"Account " + account.getAccountNumber() + " has balance " + balance
+							+ "; bring it to zero before closing");
+		}
+		account.changeStatus(AccountStatus.CLOSED);
+		return saveTransition(account, "ACCOUNT_CLOSED",
+				"Closed account " + account.getAccountNumber() + ": " + cleanReason);
 	}
 
 	/**
@@ -119,7 +197,7 @@ public class AccountService {
 			withBalance.add(new StatementView.StatementLine(line.entryId(), line.reference(), line.kind(),
 					line.description(), line.postedAt(), line.debit(), line.credit(), running));
 		}
-		return new StatementView(AccountView.of(account, running), withBalance);
+		return new StatementView(AccountView.of(account, running, heldTotal(account)), withBalance);
 	}
 
 	private StatementView.StatementLine mapLine(ResultSet rs) throws SQLException {
@@ -128,8 +206,43 @@ public class AccountService {
 				rs.getBigDecimal("debit"), rs.getBigDecimal("credit"), null);
 	}
 
+	private Account lockAccount(UUID id) {
+		return this.accounts.findByIdForUpdate(id)
+				.orElseThrow(() -> ApiException.notFound("Account " + id + " not found"));
+	}
+
+	private AccountView saveTransition(Account account, String action, String detail) {
+		this.accounts.saveAndFlush(account);
+		this.audit.record(action, "ACCOUNT", account.getId(), null, account.getCurrency(), detail);
+		return toView(account);
+	}
+
+	private AccountView toView(Account account) {
+		return AccountView.of(account, balance(account), heldTotal(account));
+	}
+
 	private BigDecimal balance(Account account) {
 		return this.accounts.balanceOf(account.getGlCode());
+	}
+
+	private BigDecimal heldTotal(Account account) {
+		return this.holds.activeTotal(account.getId()).setScale(2);
+	}
+
+	private static ApiException invalidStatus(Account account, String action) {
+		return ApiException.conflict("INVALID_ACCOUNT_STATUS",
+				"Cannot " + action + " account " + account.getAccountNumber() + " while it is " + account.getStatus());
+	}
+
+	private static String requireReason(String value) {
+		if (value == null || value.isBlank()) {
+			throw ApiException.badRequest("REASON_REQUIRED", "reason is required");
+		}
+		String reason = value.trim();
+		if (reason.length() > 200) {
+			throw ApiException.badRequest("REASON_TOO_LONG", "reason must be at most 200 characters");
+		}
+		return reason;
 	}
 
 }

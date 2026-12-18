@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.aastha.banking.account.Account;
+import com.aastha.banking.account.AccountHoldRepository;
 import com.aastha.banking.account.AccountRepository;
 import com.aastha.banking.audit.AuditService;
 import com.aastha.banking.common.ApiException;
@@ -34,6 +35,8 @@ public class TransferService {
 
 	private final AccountRepository accounts;
 
+	private final AccountHoldRepository holds;
+
 	private final JournalEntryRepository entries;
 
 	private final IdempotencyStore idempotency;
@@ -42,10 +45,11 @@ public class TransferService {
 
 	private final Clock clock;
 
-	public TransferService(LedgerService ledger, AccountRepository accounts, JournalEntryRepository entries,
-			IdempotencyStore idempotency, AuditService audit, Clock clock) {
+	public TransferService(LedgerService ledger, AccountRepository accounts, AccountHoldRepository holds,
+			JournalEntryRepository entries, IdempotencyStore idempotency, AuditService audit, Clock clock) {
 		this.ledger = ledger;
 		this.accounts = accounts;
+		this.holds = holds;
 		this.entries = entries;
 		this.idempotency = idempotency;
 		this.audit = audit;
@@ -90,9 +94,11 @@ public class TransferService {
 		}
 
 		BigDecimal fromBalance = this.accounts.balanceOf(from.getGlCode());
-		if (fromBalance.compareTo(money) < 0) {
+		BigDecimal held = this.holds.activeTotal(from.getId()).setScale(2);
+		BigDecimal fromAvailable = fromBalance.subtract(held);
+		if (fromAvailable.compareTo(money) < 0) {
 			throw ApiException.conflict("INSUFFICIENT_FUNDS",
-					"Account " + from.getAccountNumber() + " has " + fromBalance + " available, requested " + money);
+					"Account " + from.getAccountNumber() + " has " + fromAvailable + " available, requested " + money);
 		}
 
 		JournalEntry entry = this.ledger.post(entryId, from, JournalKind.TRANSFER, "TRF", description,
