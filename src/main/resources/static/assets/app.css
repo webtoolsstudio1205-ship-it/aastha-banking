@@ -2547,3 +2547,58 @@ body.modal-open {
 	letter-spacing: 0.04em;
 	color: var(--mute);
 }
+
+/* ── Signed-in operator chip ───────────────────────────────────────────── */
+
+.operator-chip {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	align-self: stretch;
+	padding: 7px 9px;
+	border: 1px solid var(--hairline);
+	border-radius: var(--radius-sm);
+	background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.operator-chip[hidden] {
+	display: none;
+}
+
+.operator-initial {
+	display: grid;
+	place-items: center;
+	flex: 0 0 auto;
+	width: 26px;
+	height: 26px;
+	border-radius: 7px;
+	background: var(--ink);
+	color: var(--canvas);
+	font-family: var(--mono);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.operator-meta {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	line-height: 1.25;
+}
+
+.operator-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--ink);
+}
+
+.operator-role {
+	font-family: var(--mono);
+	font-size: 10px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--mute);
+}

@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.aastha.banking.account.Account;
 import com.aastha.banking.account.AccountRepository;
+import com.aastha.banking.audit.AuditService;
 import com.aastha.banking.common.ApiException;
 import com.aastha.banking.common.GlCodes;
 
@@ -24,12 +25,16 @@ public class LedgerService {
 
 	private final JdbcTemplate jdbc;
 
+	private final AuditService audit;
+
 	private final Clock clock;
 
-	public LedgerService(JournalEntryRepository entries, AccountRepository accounts, JdbcTemplate jdbc, Clock clock) {
+	public LedgerService(JournalEntryRepository entries, AccountRepository accounts, JdbcTemplate jdbc,
+			AuditService audit, Clock clock) {
 		this.entries = entries;
 		this.accounts = accounts;
 		this.jdbc = jdbc;
+		this.audit = audit;
 		this.clock = clock;
 	}
 
@@ -38,6 +43,8 @@ public class LedgerService {
 		Account account = lockAccount(accountId);
 		JournalEntry entry = post(UUID.randomUUID(), account, JournalKind.DEPOSIT, "DEP", description,
 				GlCodes.CASH, account.getGlCode(), amount);
+		this.audit.record("DEPOSIT", "JOURNAL_ENTRY", entry.getId(), amount, account.getCurrency(),
+				"Deposit to account " + account.getAccountNumber() + describe(description));
 		BigDecimal balance = this.accounts.balanceOf(account.getGlCode());
 		return toPosting(entry, account, amount, balance);
 	}
@@ -52,7 +59,13 @@ public class LedgerService {
 		}
 		JournalEntry entry = post(UUID.randomUUID(), account, JournalKind.WITHDRAWAL, "WDR", description,
 				account.getGlCode(), GlCodes.CASH, amount);
+		this.audit.record("WITHDRAWAL", "JOURNAL_ENTRY", entry.getId(), amount, account.getCurrency(),
+				"Withdrawal from account " + account.getAccountNumber() + describe(description));
 		return toPosting(entry, account, amount, balance.subtract(amount));
+	}
+
+	private static String describe(String description) {
+		return description == null || description.isBlank() ? "" : ": " + description.trim();
 	}
 
 	/** Creates and persists an entry that debits {@code debitGl} and credits {@code creditGl}. */

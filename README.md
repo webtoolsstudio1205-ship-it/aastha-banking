@@ -25,8 +25,8 @@ cd "C:\DRIVE D\banking"
 ```
 
 The default profile starts a **real PostgreSQL server inside the JVM** (embedded, random
-port) so there is nothing to install. Flyway applies `V1__init.sql` and
-`V2__chart_of_accounts.sql` on startup. Data is temporary and resets when the process ends.
+port) so there is nothing to install. Flyway applies `V1__init.sql`, `V2__chart_of_accounts.sql`
+and `V3__auth_and_audit.sql` on startup. Data is temporary and resets when the process ends.
 
 ```powershell
 curl.exe http://localhost:8080/api/v1/health
@@ -54,16 +54,28 @@ $env:SPRING_PROFILES_ACTIVE = "postgres"
 .\mvnw.cmd spring-boot:run
 ```
 
-### Operator sign-in
+### Operator sign-in and roles
 
-HTTP Basic protection is on by default for `/api/v1/**` with the credentials **`admin` / `admin`**;
-`/api/v1/health` and the console stay public, and the console shows its own sign-in screen.
-Override them with `APP_USER` / `APP_PASSWORD`, or set `APP_PASSWORD` to an empty value to turn
-protection off (the integration tests do this).
+`/api/v1/**` is protected by server-side cookie sessions (`AASHA_SESSION`, HttpOnly, SameSite=Lax).
+The first ADMIN user is seeded when the `users` table is empty from **`APP_USER` / `APP_PASSWORD`**
+(defaults **`admin` / `admin`**); override them before first start. After that, passwords are stored
+only as BCrypt hashes and operators are managed through `/api/v1/users` (ADMIN only).
+
+| Role | Read ledger | Post deposits / withdrawals / transfers | Users | Audit log |
+| --- | --- | --- | --- | --- |
+| `ADMIN` | yes | yes | yes | yes |
+| `TELLER` | yes | yes | no | no |
+| `AUDITOR` | yes | no (403) | no | yes |
+
+`/api/v1/health`, `/api/v1/auth/status`, `/api/v1/auth/login` and `/api/v1/auth/logout` are public;
+the console HTML/assets stay public and show the sign-in screen. Signed-in operators can change
+their own password (`POST /api/v1/auth/change-password`), which revokes all of their sessions.
+Money-moving actions, customer/account creation, login success/failure and user changes are written
+to the append-only `audit_log` table with actor, action, entity, amount and currency.
 
 ```powershell
 $env:APP_USER = "admin"
-$env:APP_PASSWORD = "choose-a-password"
+$env:APP_PASSWORD = "choose-a-password"   # only used to seed the first ADMIN
 .\mvnw.cmd spring-boot:run
 ```
 
@@ -75,7 +87,8 @@ $env:APP_PASSWORD = "choose-a-password"
 
 Tests start their own embedded PostgreSQL, boot the full app on a random port and drive it
 over HTTP: deposits/withdrawals, insufficient funds, statement, transfer replay,
-concurrent withdrawals, and a balanced trial balance.
+concurrent withdrawals, balanced trial balance, cookie login/logout, role enforcement,
+user management and audit rows for money movements and failed logins.
 
 ## API
 
@@ -84,6 +97,14 @@ Base path `/api/v1`. Errors are RFC 9457 problem responses with a stable `code` 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Liveness — `{"status":"ok"}` |
+| GET | `/auth/status` | Whether auth is required and who is signed in |
+| POST | `/auth/login` | Sign in with `{username, password}`, sets the session cookie |
+| POST | `/auth/logout` | Revoke the current session and clear the cookie |
+| GET | `/auth/verify` | Verify the session cookie (401 if absent/expired) |
+| POST | `/auth/change-password` | Change own password `{currentPassword, newPassword}` |
+| GET/POST | `/users` | List / create operators (ADMIN) |
+| GET/PATCH | `/users/{id}` | Get / update role, enabled, or reset password (ADMIN) |
+| GET | `/audit-logs?limit=100` | Recent audit rows (ADMIN or AUDITOR) |
 | POST | `/customers` | Create a customer |
 | GET | `/customers` | List customers |
 | GET | `/customers/{id}` | Get a customer |
@@ -101,28 +122,33 @@ Base path `/api/v1`. Errors are RFC 9457 problem responses with a stable `code` 
 ### Walkthrough
 
 ```powershell
+# 0. Sign in (cookie kept in cookies.txt)
+curl.exe -s -c cookies.txt -X POST http://localhost:8080/api/v1/auth/login `
+  -H "Content-Type: application/json" `
+  -d '{"username":"admin","password":"admin"}'
+
 # 1. Customer
-curl.exe -s -X POST http://localhost:8080/api/v1/customers `
+curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/customers `
   -H "Content-Type: application/json" `
   -d '{"firstName":"Asha","lastName":"Rao","email":"asha@example.com"}'
 
 # 2. Open an account (copy the customer id from above)
-curl.exe -s -X POST http://localhost:8080/api/v1/accounts `
+curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/accounts `
   -H "Content-Type: application/json" `
   -d '{"customerId":"<customer-id>","type":"CHECKING","currency":"INR"}'
 
 # 3. Deposit 500.25
-curl.exe -s -X POST http://localhost:8080/api/v1/accounts/<account-id>/deposits `
+curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/accounts/<account-id>/deposits `
   -H "Content-Type: application/json" `
   -d '{"amount":500.25,"description":"cash deposit"}'
 
 # 4. Withdraw 100
-curl.exe -s -X POST http://localhost:8080/api/v1/accounts/<account-id>/withdrawals `
+curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/accounts/<account-id>/withdrawals `
   -H "Content-Type: application/json" -d '{"amount":100}'
 
 # 5. Statement and trial balance
-curl.exe -s http://localhost:8080/api/v1/accounts/<account-id>/statement
-curl.exe -s http://localhost:8080/api/v1/reports/trial-balance
+curl.exe -s -b cookies.txt http://localhost:8080/api/v1/accounts/<account-id>/statement
+curl.exe -s -b cookies.txt http://localhost:8080/api/v1/reports/trial-balance
 ```
 
 Deposit posts `DEBIT 1000 Cash / CREDIT <account GL>`; withdrawal posts the reverse;
@@ -142,6 +168,8 @@ a transfer posts `DEBIT from / CREDIT to`. The trial balance therefore always ba
 | `#/api` | Live health JSON and the endpoint index |
 
 - **Zero build.** Plain HTML/CSS/JS in `src/main/resources/static`, hash routing, no bundler.
+- **Operator session.** The sidebar shows the signed-in username and role; sign-out revokes the
+  server-side session. Sessions last 12 hours by default (`SESSION_TTL_HOURS`).
 - **Real data only.** Every screen reads `/api/v1`; "Seed demo ledger" creates two customers,
   two funded accounts, and a transfer through the public API.
 - **Design language** after `vercel.com/DESIGN.md` (saved as `DESIGN.md`): ink-black canvas,
@@ -160,8 +188,9 @@ the JVM. `render.yaml` describes the whole setup.
    `DB_URL`, or a `jdbc:postgresql://...` URL; TLS is added automatically for remote hosts.
 2. **Host — Render** (free, no card): push this repo to GitHub, then **New → Blueprint**, pick the
    repo and apply `render.yaml`. Paste `DB_URL`, `DB_USER`, `DB_PASSWORD` (optional when the URI
-   contains them). Sign-in defaults to `admin` / `admin`; change `APP_USER` or `APP_PASSWORD` in
-   the service's Environment settings (or in `render.yaml`) to use your own credentials.
+   contains them). The first ADMIN is seeded on first start from `APP_USER` / `APP_PASSWORD`
+   (defaults `admin` / `admin`); change `APP_PASSWORD` in the service's Environment settings
+   before the first deploy, then create TELLER / AUDITOR operators through `/api/v1/users`.
 3. Render builds the `Dockerfile` (which activates the `postgres` profile), checks
    `/api/v1/health` and serves the console at `https://<service-name>.onrender.com`.
 4. Pushes to `main` are deployed automatically once the `ci` workflow passes: the `deploy` job
@@ -193,13 +222,15 @@ with Windows 10/11). It is a thin client for the hosted backend:
 ```
 src/main/java/com/aastha/banking
 ├── account/   account opening, balances, statements
+├── audit/     append-only audit trail + read API
+├── auth/      users, roles, cookie sessions, login/logout/change-password
 ├── common/    API errors, problem responses, GL codes
-├── config/    clock + embedded PostgreSQL (local profile)
+├── config/    clock, security filter chain, embedded PostgreSQL (local profile)
 ├── customer/  customer CRUD
 ├── health/    GET /api/v1/health
 ├── ledger/    GL chart, journal, deposits, withdrawals, transfers, idempotency
 └── report/    trial balance
-src/main/resources/db/migration   Flyway schema + chart of accounts
+src/main/resources/db/migration   Flyway schema, chart of accounts, users + audit log
 src/main/resources/static         zero-build console (index.html, assets/app.css, app.js)
 desktop/                          Tauri shell for the Windows app (splash page, icons, config)
 Dockerfile, render.yaml           container image + free Render blueprint
@@ -216,13 +247,16 @@ Dockerfile, render.yaml           container image + free Render blueprint
 - [x] Transfer + row locks + idempotency
 - [x] Tests + CI + deployment (Dockerfile, compose, GitHub Actions)
 - [x] Operator console (overview, accounts, transfer, customers, ledger, trial balance, API)
-- [ ] Authentication, loans, and cards
+- [x] Phase 1a: DB users + roles (ADMIN/TELLER/AUDITOR), cookie sessions, audit trail
+- [ ] Phase 1b: 2FA, lockout, password reset, user management UI
+- [ ] Phase 2: reversals, holds, fees/interest, limits, statements, richer reports
+- [ ] Loans and cards
 
 ### Sensible next increments
 
-1. **Authentication** — Spring Security with per-customer access control; the API is currently unauthenticated.
+1. **Reversals and adjustments** — post an opposite journal entry with a reason code instead of editing history.
 2. **Fees and interest** — post to `4000` / `5000` through the same journal, never by editing balances.
 3. **Reconciliation** — a daily job comparing `2000` control total to the sum of customer sub-accounts.
-4. **Audit trail** — append-only journal (no updates/deletes) plus actor/request id on each entry.
+4. **Phase 1b auth hardening** — 2FA, login lockout, password reset, users/audit screens in the console.
 5. **Observability** — Actuator health/metrics, structured logs, request ids.
 6. **Load tests** — prove the lock ordering under sustained concurrent transfers.

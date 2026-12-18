@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -29,8 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * embedded server the app uses locally). Each test creates its own customer and
  * accounts, so the tests do not depend on execution order.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-		properties = "app.security.password=")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class BankingApiIntegrationTests {
 
 	private static final ParameterizedTypeReference<Map<String, Object>> JSON = new ParameterizedTypeReference<>() {
@@ -41,8 +41,25 @@ class BankingApiIntegrationTests {
 
 	private RestClient client;
 
+	private String sessionCookie;
+
 	@BeforeEach
 	void setUp() {
+		RestClient anonymous = RestClient.builder()
+				.baseUrl("http://localhost:" + this.port)
+				.defaultStatusHandler(HttpStatusCode::isError, (request, response) -> {
+				})
+				.build();
+		ResponseEntity<Map<String, Object>> login = anonymous.post()
+				.uri("/api/v1/auth/login")
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(Map.of("username", "admin", "password", "admin"))
+				.retrieve()
+				.toEntity(JSON);
+		assertThat(login.getStatusCode().value()).isEqualTo(200);
+		String setCookie = login.getHeaders().getFirst(HttpHeaders.SET_COOKIE);
+		assertThat(setCookie).isNotNull();
+		this.sessionCookie = setCookie.split(";", 2)[0];
 		this.client = RestClient.builder()
 				.baseUrl("http://localhost:" + this.port)
 				.defaultStatusHandler(HttpStatusCode::isError, (request, response) -> {
@@ -210,7 +227,10 @@ class BankingApiIntegrationTests {
 	}
 
 	private ResponseEntity<Map<String, Object>> get(String path) {
-		return this.client.get().uri(path).retrieve().toEntity(JSON);
+		return this.client.get().uri(path)
+				.header(HttpHeaders.COOKIE, this.sessionCookie)
+				.retrieve()
+				.toEntity(JSON);
 	}
 
 	private ResponseEntity<Map<String, Object>> post(String path, Object body) {
@@ -219,6 +239,7 @@ class BankingApiIntegrationTests {
 
 	private ResponseEntity<Map<String, Object>> post(String path, Object body, String idempotencyKey) {
 		RestClient.RequestBodySpec spec = this.client.post().uri(path)
+				.header(HttpHeaders.COOKIE, this.sessionCookie)
 				.contentType(MediaType.APPLICATION_JSON)
 				.accept(MediaType.APPLICATION_JSON);
 		if (idempotencyKey != null) {

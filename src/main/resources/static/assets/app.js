@@ -125,17 +125,14 @@ const state = {
 	openEntry: null,
 	accountQuery: '',
 	authRequired: false,
-	authToken: null
+	user: null
 };
-
-function authHeaders() {
-	return state.authToken ? { Authorization: `Basic ${state.authToken}` } : {};
-}
 
 async function api(path, { method = 'GET', body, headers = {}, handleAuth = true } = {}) {
 	const response = await fetch(`${API}${path}`, {
 		method,
-		headers: { ...authHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+		credentials: 'same-origin',
+		headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
 		body: body ? JSON.stringify(body) : undefined
 	});
 	const text = await response.text();
@@ -153,7 +150,8 @@ async function api(path, { method = 'GET', body, headers = {}, handleAuth = true
 		error.code = data?.code;
 		error.problem = data;
 		if (response.status === 401 && handleAuth && state.authRequired) {
-			sessionStorage.removeItem('aastha.auth');
+			state.user = null;
+			updateOperatorChip();
 			showSignIn('Your session has ended. Sign in again.');
 		}
 		throw error;
@@ -161,18 +159,25 @@ async function api(path, { method = 'GET', body, headers = {}, handleAuth = true
 	return { data, status: response.status };
 }
 
-/* ── Sign-in (only when the server has APP_PASSWORD configured) ────────── */
+/* ── Sign-in (cookie session backed by the users table) ──────────────── */
 
-const AUTH_STORAGE = 'aastha.auth';
 const AUTH_USER_STORAGE = 'aastha.user';
 
-function encodeCredentials(username, password) {
-	const bytes = new TextEncoder().encode(`${username}:${password}`);
-	let binary = '';
-	bytes.forEach((byte) => {
-		binary += String.fromCharCode(byte);
-	});
-	return btoa(binary);
+function roleLabel(role) {
+	const labels = { ADMIN: 'Administrator', TELLER: 'Teller', AUDITOR: 'Auditor' };
+	return labels[role] || role || '';
+}
+
+function updateOperatorChip() {
+	const chip = $('#operator-chip');
+	if (!chip) return;
+	const user = state.user;
+	chip.hidden = !user;
+	if (!user) return;
+	$('#operator-name').textContent = user.username;
+	$('#operator-role').textContent = roleLabel(user.role);
+	$('#operator-initial').textContent = String(user.username || '?').charAt(0).toUpperCase();
+	document.body.dataset.role = user.role || '';
 }
 
 function showAuthError(message, tone = 'error') {
@@ -184,7 +189,8 @@ function showAuthError(message, tone = 'error') {
 }
 
 function showSignIn(message = '', tone = 'error') {
-	state.authToken = null;
+	state.user = null;
+	updateOperatorChip();
 	document.querySelector('.shell')?.setAttribute('hidden', '');
 	$('#sign-out')?.setAttribute('hidden', '');
 	const screen = $('#auth-screen');
@@ -201,17 +207,8 @@ function hideSignIn() {
 	$('#auth-screen')?.setAttribute('hidden', '');
 	document.querySelector('.shell')?.removeAttribute('hidden');
 	$('#sign-out')?.removeAttribute('hidden');
+	updateOperatorChip();
 	showAuthError('');
-}
-
-async function verifyToken() {
-	if (!state.authToken) return false;
-	try {
-		await api('/auth/verify', { handleAuth: false });
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 async function submitSignIn(event) {
@@ -227,26 +224,36 @@ async function submitSignIn(event) {
 	}
 	button.disabled = true;
 	button.textContent = 'Signing in…';
-	state.authToken = encodeCredentials(username, password);
-	const ok = await verifyToken();
-	button.disabled = false;
-	button.textContent = 'Sign in';
-	if (!ok) {
-		state.authToken = null;
-		showAuthError('Wrong username or password. Try again.');
+	try {
+		const result = await api('/auth/login', {
+			method: 'POST',
+			body: { username, password },
+			handleAuth: false
+		});
+		state.user = result.data?.user || null;
+		localStorage.setItem(AUTH_USER_STORAGE, username);
+		hideSignIn();
+		await refresh({ quiet: true });
+	} catch (error) {
+		state.user = null;
+		showAuthError(error.status === 401
+			? 'Wrong username or password. Try again.'
+			: errorText(error));
 		passInput?.focus();
 		passInput?.select();
-		return;
+	} finally {
+		button.disabled = false;
+		button.textContent = 'Sign in';
 	}
-	sessionStorage.setItem(AUTH_STORAGE, state.authToken);
-	localStorage.setItem(AUTH_USER_STORAGE, username);
-	hideSignIn();
-	await refresh({ quiet: true });
 }
 
-function signOut() {
-	sessionStorage.removeItem(AUTH_STORAGE);
-	state.authToken = null;
+async function signOut() {
+	try {
+		await api('/auth/logout', { method: 'POST', handleAuth: false });
+	} catch {
+		// The session is cleared locally even if the server is unreachable.
+	}
+	state.user = null;
 	state.customers = [];
 	state.accounts = [];
 	state.journal = [];
@@ -1058,6 +1065,13 @@ function viewReports() {
 
 const ENDPOINTS = [
 	{ group: 'Health', method: 'GET', path: '/health', description: 'Liveness probe' },
+	{ group: 'Auth', method: 'GET', path: '/auth/status', description: 'Check whether sign-in is required and who is signed in' },
+	{ group: 'Auth', method: 'POST', path: '/auth/login', description: 'Sign in and set the HttpOnly session cookie' },
+	{ group: 'Auth', method: 'POST', path: '/auth/logout', description: 'Revoke the session and clear the cookie' },
+	{ group: 'Auth', method: 'POST', path: '/auth/change-password', description: 'Change your password and sign out every session' },
+	{ group: 'Operators', method: 'GET', path: '/users', description: 'List operators (ADMIN)' },
+	{ group: 'Operators', method: 'POST', path: '/users', description: 'Create an ADMIN, TELLER or AUDITOR (ADMIN)' },
+	{ group: 'Audit', method: 'GET', path: '/audit-logs?limit=100', description: 'Recent audit rows (ADMIN or AUDITOR)' },
 	{ group: 'Customers', method: 'GET', path: '/customers', description: 'List customers' },
 	{ group: 'Customers', method: 'POST', path: '/customers', description: 'Create a customer' },
 	{ group: 'Customers', method: 'GET', path: '/customers/{id}', description: 'Fetch one customer' },
@@ -1538,17 +1552,17 @@ async function init() {
 	if (!location.hash) history.replaceState(null, '', '#/overview');
 
 	$('#auth-user').value = localStorage.getItem(AUTH_USER_STORAGE) || '';
-	const status = await fetch(`${API}/auth/status`)
+	const status = await fetch(`${API}/auth/status`, { credentials: 'same-origin' })
 		.then((response) => (response.ok ? response.json() : { authRequired: false }))
 		.catch(() => ({ authRequired: false }));
 	state.authRequired = Boolean(status.authRequired);
 	if (state.authRequired) {
-		state.authToken = sessionStorage.getItem(AUTH_STORAGE);
-		if (!(await verifyToken())) {
+		if (!status.authenticated || !status.user) {
 			showSignIn();
 			return;
 		}
-		$('#sign-out')?.removeAttribute('hidden');
+		state.user = status.user;
+		hideSignIn();
 	}
 
 	await refresh({ quiet: true });

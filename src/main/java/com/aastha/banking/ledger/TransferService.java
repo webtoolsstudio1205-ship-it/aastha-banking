@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.aastha.banking.account.Account;
 import com.aastha.banking.account.AccountRepository;
+import com.aastha.banking.audit.AuditService;
 import com.aastha.banking.common.ApiException;
 
 /**
@@ -37,14 +38,17 @@ public class TransferService {
 
 	private final IdempotencyStore idempotency;
 
+	private final AuditService audit;
+
 	private final Clock clock;
 
 	public TransferService(LedgerService ledger, AccountRepository accounts, JournalEntryRepository entries,
-			IdempotencyStore idempotency, Clock clock) {
+			IdempotencyStore idempotency, AuditService audit, Clock clock) {
 		this.ledger = ledger;
 		this.accounts = accounts;
 		this.entries = entries;
 		this.idempotency = idempotency;
+		this.audit = audit;
 		this.clock = clock;
 	}
 
@@ -93,6 +97,9 @@ public class TransferService {
 
 		JournalEntry entry = this.ledger.post(entryId, from, JournalKind.TRANSFER, "TRF", description,
 				from.getGlCode(), to.getGlCode(), money);
+		this.audit.record("TRANSFER", "JOURNAL_ENTRY", entry.getId(), money, from.getCurrency(),
+				"Transfer " + from.getAccountNumber() + " -> " + to.getAccountNumber()
+						+ (description == null || description.isBlank() ? "" : ": " + description.trim()));
 		return new TransferResult(entry.getId(), entry.getReference(), "POSTED", from.getId(), to.getId(), money,
 				from.getCurrency(), fromBalance.subtract(money), this.accounts.balanceOf(to.getGlCode()), false,
 				entry.getCreatedAt());

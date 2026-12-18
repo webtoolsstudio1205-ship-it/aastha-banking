@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.aastha.banking.audit.AuditService;
 import com.aastha.banking.common.ApiException;
 import com.aastha.banking.common.GlCodes;
 import com.aastha.banking.customer.Customer;
@@ -32,14 +33,17 @@ public class AccountService {
 
 	private final JdbcTemplate jdbc;
 
+	private final AuditService audit;
+
 	private final Clock clock;
 
 	public AccountService(AccountRepository accounts, CustomerRepository customers, GlAccountRepository glAccounts,
-			JdbcTemplate jdbc, Clock clock) {
+			JdbcTemplate jdbc, AuditService audit, Clock clock) {
 		this.accounts = accounts;
 		this.customers = customers;
 		this.glAccounts = glAccounts;
 		this.jdbc = jdbc;
+		this.audit = audit;
 		this.clock = clock;
 	}
 
@@ -61,6 +65,8 @@ public class AccountService {
 				NormalBalance.CREDIT, GlCodes.CUSTOMER_DEPOSITS_CONTROL, false, now));
 		Account account = this.accounts.save(new Account(UUID.randomUUID(), customer, accountNumber, glCode, type,
 				currency, AccountStatus.ACTIVE, now));
+		this.audit.record("ACCOUNT_OPENED", "ACCOUNT", account.getId(), null, account.getCurrency(),
+				"Opened " + type + " account " + accountNumber);
 		return AccountView.of(account, BigDecimal.ZERO.setScale(2));
 	}
 

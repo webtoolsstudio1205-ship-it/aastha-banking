@@ -8,6 +8,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.aastha.banking.audit.AuditService;
 import com.aastha.banking.common.ApiException;
 
 @Service
@@ -15,10 +16,13 @@ public class CustomerService {
 
 	private final CustomerRepository customers;
 
+	private final AuditService audit;
+
 	private final Clock clock;
 
-	public CustomerService(CustomerRepository customers, Clock clock) {
+	public CustomerService(CustomerRepository customers, AuditService audit, Clock clock) {
 		this.customers = customers;
+		this.audit = audit;
 		this.clock = clock;
 	}
 
@@ -28,8 +32,11 @@ public class CustomerService {
 		if (this.customers.existsByEmailIgnoreCase(normalizedEmail)) {
 			throw ApiException.conflict("EMAIL_IN_USE", "A customer with email " + normalizedEmail + " already exists");
 		}
-		return this.customers.save(new Customer(UUID.randomUUID(), firstName.trim(), lastName.trim(),
+		Customer customer = this.customers.save(new Customer(UUID.randomUUID(), firstName.trim(), lastName.trim(),
 				normalizedEmail, Instant.now(this.clock)));
+		this.audit.record("CUSTOMER_CREATED", "CUSTOMER", customer.getId(), null, null,
+				"Created customer " + customer.getEmail());
+		return customer;
 	}
 
 	@Transactional(readOnly = true)

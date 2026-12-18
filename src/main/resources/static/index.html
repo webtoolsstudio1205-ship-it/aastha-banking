@@ -45,6 +45,13 @@
 					<span class="status-dot offline"></span>
 					<span id="health-label">Connecting…</span>
 				</div>
+				<div class="operator-chip" id="operator-chip" hidden>
+					<span class="operator-initial" id="operator-initial">A</span>
+					<span class="operator-meta">
+						<span class="operator-name" id="operator-name"></span>
+						<span class="operator-role" id="operator-role"></span>
+					</span>
+				</div>
 				<button class="theme-btn" id="sign-out" type="button" hidden>
 					<span data-icon="lock"></span><span>Sign out</span>
 				</button>
@@ -97,7 +104,7 @@
 				</span>
 			</div>
 			<h2 class="auth-title">Sign in</h2>
-			<p class="auth-copy">Enter the operator credentials configured on the server to open the ledger.</p>
+			<p class="auth-copy">Sign in with your operator username and password to open the ledger.</p>
 			<label class="field">
 				<span class="label">Username</span>
 				<input class="input" id="auth-user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
