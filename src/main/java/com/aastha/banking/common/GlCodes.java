@@ -4,6 +4,7 @@ package com.aastha.banking.common;
 public final class GlCodes {
 
 	public static final String CASH = "1000";
+	public static final String ADJUSTMENT_SUSPENSE = "1990";
 	public static final String CUSTOMER_DEPOSITS_CONTROL = "2000";
 
 	private GlCodes() {

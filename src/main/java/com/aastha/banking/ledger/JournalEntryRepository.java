@@ -1,5 +1,6 @@
 package com.aastha.banking.ledger;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,5 +19,9 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
 
 	@EntityGraph(attributePaths = "lines")
 	List<JournalEntry> findAllByOrderByCreatedAtDesc(Pageable pageable);
+
+	Optional<JournalEntry> findByReversalOfEntryId(UUID reversalOfEntryId);
+
+	List<JournalEntry> findByReversalOfEntryIdIn(Collection<UUID> reversalOfEntryIds);
 
 }

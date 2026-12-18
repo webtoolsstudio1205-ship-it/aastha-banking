@@ -113,6 +113,10 @@ class RolesAndAuditIntegrationTests {
 		ResponseEntity<Map<String, Object>> tellerDeposit = post("/api/v1/accounts/" + accountId + "/deposits",
 				Map.of("amount", 250), tellerCookie);
 		assertThat(tellerDeposit.getStatusCode().value()).isEqualTo(201);
+		ResponseEntity<Map<String, Object>> tellerAdjustment = post(
+				"/api/v1/accounts/" + accountId + "/adjustments",
+				Map.of("direction", "CREDIT", "amount", 10, "reasonCode", "CUSTOMER_REQUEST"), tellerCookie);
+		assertThat(tellerAdjustment.getStatusCode().value()).isEqualTo(201);
 
 		assertThat(getList("/api/v1/customers", tellerCookie).getStatusCode().value()).isEqualTo(200);
 		ResponseEntity<Map<String, Object>> tellerAudit = get("/api/v1/audit-logs", tellerCookie);
@@ -135,6 +139,19 @@ class RolesAndAuditIntegrationTests {
 		ResponseEntity<Map<String, Object>> auditorDeposit = post("/api/v1/accounts/" + accountId + "/deposits",
 				Map.of("amount", 10), auditorCookie);
 		assertThat(auditorDeposit.getStatusCode().value()).isEqualTo(403);
+
+		ResponseEntity<Map<String, Object>> auditorAdjustment = post(
+				"/api/v1/accounts/" + accountId + "/adjustments",
+				Map.of("direction", "CREDIT", "amount", 10, "reasonCode", "OTHER"), auditorCookie);
+		assertThat(auditorAdjustment.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorAdjustment.getBody()).containsEntry("code", "FORBIDDEN");
+
+		String tellerDepositEntry = tellerDeposit.getBody().get("entryId").toString();
+		ResponseEntity<Map<String, Object>> auditorReversal = post(
+				"/api/v1/journal-entries/" + tellerDepositEntry + "/reverse",
+				Map.of("reasonCode", "OTHER"), auditorCookie);
+		assertThat(auditorReversal.getStatusCode().value()).isEqualTo(403);
+		assertThat(auditorReversal.getBody()).containsEntry("code", "FORBIDDEN");
 	}
 
 	@Test

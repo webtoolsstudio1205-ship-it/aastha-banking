@@ -25,8 +25,9 @@ cd "C:\DRIVE D\banking"
 ```
 
 The default profile starts a **real PostgreSQL server inside the JVM** (embedded, random
-port) so there is nothing to install. Flyway applies `V1__init.sql`, `V2__chart_of_accounts.sql`
-and `V3__auth_and_audit.sql` on startup. Data is temporary and resets when the process ends.
+port) so there is nothing to install. Flyway applies `V1__init.sql`, `V2__chart_of_accounts.sql`,
+`V3__auth_and_audit.sql` and `V4__reversals_and_adjustments.sql` on startup. Data is temporary and
+resets when the process ends.
 
 ```powershell
 curl.exe http://localhost:8080/api/v1/health
@@ -61,7 +62,7 @@ The first ADMIN user is seeded when the `users` table is empty from **`APP_USER`
 (defaults **`admin` / `admin`**); override them before first start. After that, passwords are stored
 only as BCrypt hashes and operators are managed through `/api/v1/users` (ADMIN only).
 
-| Role | Read ledger | Post deposits / withdrawals / transfers | Users | Audit log |
+| Role | Read ledger | Post deposits / withdrawals / transfers / reversals / adjustments | Users | Audit log |
 | --- | --- | --- | --- | --- |
 | `ADMIN` | yes | yes | yes | yes |
 | `TELLER` | yes | yes | no | no |
@@ -88,7 +89,8 @@ $env:APP_PASSWORD = "choose-a-password"   # only used to seed the first ADMIN
 Tests start their own embedded PostgreSQL, boot the full app on a random port and drive it
 over HTTP: deposits/withdrawals, insufficient funds, statement, transfer replay,
 concurrent withdrawals, balanced trial balance, cookie login/logout, role enforcement,
-user management and audit rows for money movements and failed logins.
+user management, reversal/void entries, manual adjustments with reason codes, overdraft
+behaviour, reversal links and audit rows for money movements and failed logins.
 
 ## API
 
@@ -114,9 +116,12 @@ Base path `/api/v1`. Errors are RFC 9457 problem responses with a stable `code` 
 | GET | `/accounts/{id}/statement` | Ledger-derived statement with running balance |
 | POST | `/accounts/{id}/deposits` | Deposit cash |
 | POST | `/accounts/{id}/withdrawals` | Withdraw cash (409 if funds are insufficient) |
+| POST | `/accounts/{id}/adjustments` | Manual credit or debit adjustment `{direction, amount, reasonCode, description?}` |
 | POST | `/transfers` | Transfer between accounts, optional `Idempotency-Key` header |
 | GET | `/gl/accounts` | Chart of accounts |
-| GET | `/journal-entries?limit=50` | Recent journal entries with their lines |
+| GET | `/journal-entries?limit=50` | Recent journal entries with their lines and reversal links |
+| GET | `/journal-entries/{id}` | One journal entry with lines and reversal links |
+| POST | `/journal-entries/{id}/reverse` | Post an opposite `REVERSAL` entry `{reasonCode, description?}` |
 | GET | `/reports/trial-balance` | Trial balance with `balanced` flag |
 
 ### Walkthrough
@@ -146,7 +151,17 @@ curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/accounts/<accoun
 curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/accounts/<account-id>/withdrawals `
   -H "Content-Type: application/json" -d '{"amount":100}'
 
-# 5. Statement and trial balance
+# 5. Reverse the withdrawal (opposite journal entry with a reason code)
+curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/journal-entries/<entry-id>/reverse `
+  -H "Content-Type: application/json" `
+  -d '{"reasonCode":"WRONG_AMOUNT","description":"ATM dispensed a different amount"}'
+
+# 6. Manual adjustment against GL 1990 Adjustment Suspense
+curl.exe -s -b cookies.txt -X POST http://localhost:8080/api/v1/accounts/<account-id>/adjustments `
+  -H "Content-Type: application/json" `
+  -d '{"direction":"CREDIT","amount":25.50,"reasonCode":"CUSTOMER_REQUEST","description":"goodwill correction"}'
+
+# 7. Statement and trial balance
 curl.exe -s -b cookies.txt http://localhost:8080/api/v1/accounts/<account-id>/statement
 curl.exe -s -b cookies.txt http://localhost:8080/api/v1/reports/trial-balance
 ```
@@ -154,16 +169,33 @@ curl.exe -s -b cookies.txt http://localhost:8080/api/v1/reports/trial-balance
 Deposit posts `DEBIT 1000 Cash / CREDIT <account GL>`; withdrawal posts the reverse;
 a transfer posts `DEBIT from / CREDIT to`. The trial balance therefore always balances.
 
+**Reversals and manual adjustments** never edit or delete history:
+
+- `POST /journal-entries/{id}/reverse` locks the original entry, mirrors every line (debit ↔ credit)
+  into a new `REVERSAL` entry with a new `REV-…` reference, stores `reversal_of_entry_id` and the
+  `reasonCode`, and records a `REVERSAL` audit row. An entry can be reversed at most once and a
+  reversal cannot itself be reversed (409 `ENTRY_ALREADY_REVERSED` / `CANNOT_REVERSE_REVERSAL`).
+  Reversals always mirror the original even if that takes a customer account negative after funds
+  were spent.
+- `POST /accounts/{id}/adjustments` posts an `ADJUSTMENT` entry against `1990 Adjustment Suspense`.
+  `CREDIT` increases the customer deposit liability (`DEBIT 1990 / CREDIT <account GL>`); `DEBIT`
+  reduces it (`DEBIT <account GL> / CREDIT 1990`) and returns 409 `INSUFFICIENT_FUNDS` if the
+  balance cannot cover it. Both directions require a reason code and write an `ADJUSTMENT` audit row.
+- Reason codes: `DUPLICATE_POSTING`, `WRONG_AMOUNT`, `WRONG_ACCOUNT`, `CUSTOMER_REQUEST`,
+  `SYSTEM_ERROR`, `FRAUD_SUSPECTED`, `OTHER` (unknown values return 400 `INVALID_REASON_CODE`).
+  Journal-entry responses include `reasonCode`, `reversalOfEntryId`, `reversedByEntryId` and
+  `reversedByReference` so the console can show reversal links.
+
 ## The console
 
 | Route | What it does |
 | --- | --- |
 | `#/overview` | Deposits total, ledger integrity, recent postings, quick actions |
 | `#/accounts` | Searchable account list; open an account inline |
-| `#/accounts/{id}` | Account hero, statement with running balance, deposit/withdraw buttons |
+| `#/accounts/{id}` | Account hero, statement with running balance, deposit/withdraw/adjust actions |
 | `#/transfer` | Transfer form with an `Idempotency-Key`, then a "Replay same key" proof |
 | `#/customers` | Customers, their accounts, create customer / open account |
-| `#/ledger` | Journal entries with expandable debit/credit lines, plus the GL chart |
+| `#/ledger` | Journal entries with expandable lines, reason codes, reversal links and reverse/void action, plus the GL chart |
 | `#/reports` | Trial balance with debit/credit totals and a JSON download |
 | `#/api` | Live health JSON and the endpoint index |
 
@@ -228,9 +260,9 @@ src/main/java/com/aastha/banking
 ├── config/    clock, security filter chain, embedded PostgreSQL (local profile)
 ├── customer/  customer CRUD
 ├── health/    GET /api/v1/health
-├── ledger/    GL chart, journal, deposits, withdrawals, transfers, idempotency
+├── ledger/    GL chart, journal, deposits, withdrawals, transfers, reversals, adjustments, idempotency
 └── report/    trial balance
-src/main/resources/db/migration   Flyway schema, chart of accounts, users + audit log
+src/main/resources/db/migration   Flyway schema, chart of accounts, users + audit log, reversals + adjustments
 src/main/resources/static         zero-build console (index.html, assets/app.css, app.js)
 desktop/                          Tauri shell for the Windows app (splash page, icons, config)
 Dockerfile, render.yaml           container image + free Render blueprint
@@ -248,15 +280,15 @@ Dockerfile, render.yaml           container image + free Render blueprint
 - [x] Tests + CI + deployment (Dockerfile, compose, GitHub Actions)
 - [x] Operator console (overview, accounts, transfer, customers, ledger, trial balance, API)
 - [x] Phase 1a: DB users + roles (ADMIN/TELLER/AUDITOR), cookie sessions, audit trail
+- [x] Phase 2a: reversals/voids and manual adjustments with reason codes
 - [ ] Phase 1b: 2FA, lockout, password reset, user management UI
-- [ ] Phase 2: reversals, holds, fees/interest, limits, statements, richer reports
+- [ ] Phase 2: holds, fees/interest, limits, statements, richer reports
 - [ ] Loans and cards
 
 ### Sensible next increments
 
-1. **Reversals and adjustments** — post an opposite journal entry with a reason code instead of editing history.
-2. **Fees and interest** — post to `4000` / `5000` through the same journal, never by editing balances.
-3. **Reconciliation** — a daily job comparing `2000` control total to the sum of customer sub-accounts.
-4. **Phase 1b auth hardening** — 2FA, login lockout, password reset, users/audit screens in the console.
-5. **Observability** — Actuator health/metrics, structured logs, request ids.
-6. **Load tests** — prove the lock ordering under sustained concurrent transfers.
+1. **Fees and interest** — post to `4000` / `5000` through the same journal, never by editing balances.
+2. **Reconciliation** — a daily job comparing `2000` control total to the sum of customer sub-accounts.
+3. **Phase 1b auth hardening** — 2FA, login lockout, password reset, users/audit screens in the console.
+4. **Observability** — Actuator health/metrics, structured logs, request ids.
+5. **Load tests** — prove the lock ordering under sustained concurrent transfers.

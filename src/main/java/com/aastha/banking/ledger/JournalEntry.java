@@ -36,6 +36,12 @@ public class JournalEntry {
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
+	@Column(name = "reversal_of_entry_id")
+	private UUID reversalOfEntryId;
+
+	@Column(name = "reason_code", length = 40)
+	private String reasonCode;
+
 	@OneToMany(mappedBy = "entry", cascade = CascadeType.ALL, orphanRemoval = true)
 	@OrderBy("id asc")
 	private List<JournalLine> lines = new ArrayList<>();
@@ -44,11 +50,18 @@ public class JournalEntry {
 	}
 
 	public JournalEntry(UUID id, String reference, JournalKind kind, String description, Instant createdAt) {
+		this(id, reference, kind, description, createdAt, null, null);
+	}
+
+	public JournalEntry(UUID id, String reference, JournalKind kind, String description, Instant createdAt,
+			UUID reversalOfEntryId, String reasonCode) {
 		this.id = id;
 		this.reference = reference;
 		this.kind = kind;
 		this.description = description;
 		this.createdAt = createdAt;
+		this.reversalOfEntryId = reversalOfEntryId;
+		this.reasonCode = reasonCode;
 	}
 
 	public void addLine(String glCode, Direction direction, BigDecimal amount) {
@@ -73,6 +86,14 @@ public class JournalEntry {
 
 	public Instant getCreatedAt() {
 		return this.createdAt;
+	}
+
+	public UUID getReversalOfEntryId() {
+		return this.reversalOfEntryId;
+	}
+
+	public String getReasonCode() {
+		return this.reasonCode;
 	}
 
 	public List<JournalLine> getLines() {

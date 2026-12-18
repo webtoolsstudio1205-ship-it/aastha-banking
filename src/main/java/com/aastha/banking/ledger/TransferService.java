@@ -96,7 +96,7 @@ public class TransferService {
 		}
 
 		JournalEntry entry = this.ledger.post(entryId, from, JournalKind.TRANSFER, "TRF", description,
-				from.getGlCode(), to.getGlCode(), money);
+				from.getGlCode(), to.getGlCode(), money, null);
 		this.audit.record("TRANSFER", "JOURNAL_ENTRY", entry.getId(), money, from.getCurrency(),
 				"Transfer " + from.getAccountNumber() + " -> " + to.getAccountNumber()
 						+ (description == null || description.isBlank() ? "" : ": " + description.trim()));

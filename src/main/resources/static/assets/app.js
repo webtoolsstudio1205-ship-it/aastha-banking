@@ -43,6 +43,8 @@ const ICONS = {
 	sparkles: '<path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14z"/>',
 	download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>',
 	clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+	undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+	sliders: '<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/>',
 	dot: '<circle cx="12" cy="12" r="2"/>'
 };
 
@@ -326,10 +328,38 @@ function entryAmount(entry) {
 		.reduce((total, line) => total + Number(line.amount || 0), 0);
 }
 
-const KIND_LABELS = { DEPOSIT: 'Deposit', WITHDRAWAL: 'Withdrawal', TRANSFER: 'Transfer', OPENING: 'Opening' };
-const KIND_ICONS = { DEPOSIT: 'deposit', WITHDRAWAL: 'withdraw', TRANSFER: 'transfer', OPENING: 'bank' };
+const KIND_LABELS = {
+	DEPOSIT: 'Deposit',
+	WITHDRAWAL: 'Withdrawal',
+	TRANSFER: 'Transfer',
+	OPENING: 'Opening',
+	REVERSAL: 'Reversal',
+	ADJUSTMENT: 'Adjustment'
+};
+const KIND_ICONS = {
+	DEPOSIT: 'deposit',
+	WITHDRAWAL: 'withdraw',
+	TRANSFER: 'transfer',
+	OPENING: 'bank',
+	REVERSAL: 'undo',
+	ADJUSTMENT: 'sliders'
+};
 const kindLabel = (kind) => KIND_LABELS[kind] || kind;
 const kindIcon = (kind) => KIND_ICONS[kind] || 'dot';
+
+const REASON_LABELS = {
+	DUPLICATE_POSTING: 'Duplicate posting',
+	WRONG_AMOUNT: 'Wrong amount',
+	WRONG_ACCOUNT: 'Wrong account',
+	CUSTOMER_REQUEST: 'Customer request',
+	SYSTEM_ERROR: 'System error',
+	FRAUD_SUSPECTED: 'Fraud suspected',
+	OTHER: 'Other'
+};
+const reasonLabel = (code) => REASON_LABELS[code] || code || '';
+const reasonOptions = (selected = '') => Object.keys(REASON_LABELS)
+	.map((code) => `<option value="${code}" ${code === selected ? 'selected' : ''}>${esc(REASON_LABELS[code])}</option>`)
+	.join('');
 
 function statusPill(status) {
 	const tone = status === 'ACTIVE' ? 'ok' : status === 'FROZEN' ? 'warn' : 'neutral';
@@ -698,6 +728,7 @@ async function viewAccount(id, token) {
 			<div class="hero-actions">
 				<button class="btn btn-primary" data-action="deposit" data-id="${esc(account.id)}">${icon('deposit')} Deposit</button>
 				<button class="btn btn-glass" data-action="withdraw" data-id="${esc(account.id)}">${icon('withdraw')} Withdraw</button>
+				<button class="btn btn-glass" data-action="adjust" data-id="${esc(account.id)}">${icon('sliders')} Adjust</button>
 				<a class="btn btn-glass" href="#/transfer">${icon('transfer')} Transfer</a>
 			</div>
 		</div>
@@ -948,11 +979,33 @@ function viewCustomers() {
 
 function journalMarkup() {
 	if (!state.journal.length) {
-		return emptyBlock('No journal entries', 'Deposits, withdrawals, and transfers all appear here as balanced postings.',
+		return emptyBlock('No journal entries', 'Deposits, withdrawals, transfers, reversals and adjustments all appear here as balanced postings.',
 			`<button class="btn btn-primary" data-action="seed">${icon('sparkles')} Seed demo ledger</button>`, 'book');
 	}
 
-	return state.journal.map((entry) => `<details class="journal-entry" ${state.openEntry === entry.id ? 'open' : ''}>
+	return state.journal.map((entry) => {
+		const canReverse = entry.kind !== 'REVERSAL' && !entry.reversedByEntryId;
+		const flags = [];
+		if (entry.reasonCode) {
+			flags.push(`<span class="pill neutral">Reason: ${esc(reasonLabel(entry.reasonCode))}</span>`);
+		}
+		if (entry.reversedByEntryId) {
+			const reversedBy = entry.reversedByReference || String(entry.reversedByEntryId).slice(0, 8);
+			flags.push(`<span class="pill ok">Reversed by ${esc(reversedBy)}</span>`);
+		}
+		if (entry.reversalOfEntryId) {
+			const original = state.journal.find((item) => item.id === entry.reversalOfEntryId);
+			const target = original ? original.reference : String(entry.reversalOfEntryId).slice(0, 8);
+			flags.push(`<span class="pill warn">Reverses ${esc(target)}</span>`);
+		}
+		const meta = flags.length || canReverse
+			? `<div class="journal-meta">
+				<div class="journal-tags">${flags.join('')}</div>
+				${canReverse ? `<button type="button" class="btn btn-tint btn-sm" data-action="reverse-entry" data-id="${esc(entry.id)}">${icon('undo')} Reverse / void</button>` : ''}
+			</div>`
+			: '';
+
+		return `<details class="journal-entry" ${state.openEntry === entry.id ? 'open' : ''}>
 		<summary>
 			<span class="kind-dot ${entry.kind.toLowerCase()}">${icon(kindIcon(entry.kind))}</span>
 			<span class="je-main"><strong>${esc(entry.description || kindLabel(entry.kind))}</strong><span>${esc(entry.reference)}</span></span>
@@ -962,6 +1015,7 @@ function journalMarkup() {
 			<span class="chev">${icon('chevron')}</span>
 		</summary>
 		<div class="journal-lines">
+			${meta}
 			<table class="table">
 				<thead><tr><th>GL account</th><th>Direction</th><th class="num">Amount</th></tr></thead>
 				<tbody>${(entry.lines || []).map((line) => `<tr>
@@ -971,7 +1025,8 @@ function journalMarkup() {
 				</tr>`).join('')}</tbody>
 			</table>
 		</div>
-	</details>`).join('');
+	</details>`;
+	}).join('');
 }
 
 function chartMarkup() {
@@ -1081,8 +1136,11 @@ const ENDPOINTS = [
 	{ group: 'Accounts', method: 'GET', path: '/accounts/{id}/statement', description: 'Chronological statement' },
 	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/deposits', description: 'Post a deposit' },
 	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/withdrawals', description: 'Post a withdrawal' },
+	{ group: 'Money movement', method: 'POST', path: '/accounts/{id}/adjustments', description: 'Manual credit or debit adjustment with a reason code' },
 	{ group: 'Money movement', method: 'POST', path: '/transfers', description: 'Transfer funds with an Idempotency-Key' },
-	{ group: 'Books', method: 'GET', path: '/journal-entries?limit=50', description: 'Recent journal entries with lines' },
+	{ group: 'Books', method: 'GET', path: '/journal-entries?limit=50', description: 'Recent journal entries with lines and reversal links' },
+	{ group: 'Books', method: 'GET', path: '/journal-entries/{id}', description: 'Fetch one journal entry with lines and reversal links' },
+	{ group: 'Books', method: 'POST', path: '/journal-entries/{id}/reverse', description: 'Post an opposite REVERSAL entry with a reason code' },
 	{ group: 'Books', method: 'GET', path: '/gl/accounts', description: 'Chart of accounts' },
 	{ group: 'Books', method: 'GET', path: '/reports/trial-balance', description: 'Debit and credit totals' }
 ];
@@ -1203,6 +1261,12 @@ function onGlobalClick(event) {
 			break;
 		case 'withdraw':
 			openMoneyModal(target.dataset.id, 'withdrawal');
+			break;
+		case 'adjust':
+			openAdjustmentModal(target.dataset.id);
+			break;
+		case 'reverse-entry':
+			openReversalModal(target.dataset.id);
 			break;
 		case 'seed':
 			seedDemo();
@@ -1416,6 +1480,107 @@ function openMoneyModal(accountId, kind) {
 			state.statementId = null;
 			await refresh({ quiet: true });
 			toast(`${isDeposit ? 'Deposit' : 'Withdrawal'} posted · new balance ${money(posting.balance, account.currency)}.`);
+		}
+	});
+}
+
+function openAdjustmentModal(accountId) {
+	const account = accountById(accountId);
+	if (!account) {
+		toast('Account not found.', 'error');
+		return;
+	}
+
+	openModal({
+		title: 'Manual adjustment',
+		description: 'Post a balanced correction against GL 1990 Adjustment Suspense with a reason code.',
+		submitLabel: 'Post adjustment',
+		submitIcon: 'sliders',
+		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
+				<div class="kv"><span>Account</span><strong class="mono">${esc(account.accountNumber)}</strong></div>
+				<div class="kv"><span>Customer</span><strong>${esc(customerName(account.customerId))}</strong></div>
+				<div class="kv"><span>Current balance</span><strong>${money(account.balance, account.currency)}</strong></div>
+			</div>
+			<div class="field-row">
+				<div class="field">
+					<label class="label" for="adj-direction">Direction</label>
+					<select class="input" id="adj-direction" name="direction">
+						<option value="CREDIT">Credit (increase balance)</option>
+						<option value="DEBIT">Debit (decrease balance)</option>
+					</select>
+				</div>
+				<div class="field">
+					<label class="label" for="adj-amount">Amount</label>
+					<div class="input-prefix"><span class="prefix">₹</span><input class="input" id="adj-amount" name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required></div>
+				</div>
+			</div>
+			<div class="field">
+				<label class="label" for="adj-reason">Reason code</label>
+				<select class="input" id="adj-reason" name="reasonCode">${reasonOptions('CUSTOMER_REQUEST')}</select>
+			</div>
+			<div class="field">
+				<label class="label" for="adj-description">Note (optional)</label>
+				<input class="input" id="adj-description" name="description" maxlength="200" placeholder="Correcting entry note">
+			</div>
+			<p class="form-note">${icon('book')} A credit debits 1990 and credits the customer deposit account. A debit mirrors that and needs sufficient balance.</p>`,
+		onSubmit: async (data) => {
+			const direction = String(data.get('direction') || 'CREDIT');
+			const amount = Number(data.get('amount'));
+			if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
+			const reasonCode = String(data.get('reasonCode') || '');
+			const description = String(data.get('description') || '').trim() || null;
+			const { data: entry } = await api(`/accounts/${accountId}/adjustments`, {
+				method: 'POST',
+				body: { direction, amount, reasonCode, description }
+			});
+			state.statementId = null;
+			await refresh({ quiet: true });
+			const updated = accountById(accountId);
+			toast(`Adjustment ${entry.reference} posted${updated ? ` · new balance ${money(updated.balance, updated.currency)}` : ''}.`);
+		}
+	});
+}
+
+function openReversalModal(entryId) {
+	const entry = state.journal.find((item) => item.id === entryId);
+	if (!entry) {
+		toast('Journal entry not found. Refresh and try again.', 'error');
+		return;
+	}
+
+	openModal({
+		title: 'Reverse / void entry',
+		description: 'Posts an opposite REVERSAL entry. The original stays in the ledger and can never be reversed twice.',
+		submitLabel: 'Post reversal',
+		submitIcon: 'undo',
+		body: `<div class="card tint" style="padding:16px;margin-bottom:18px">
+				<div class="kv"><span>Entry</span><strong class="mono">${esc(entry.reference)}</strong></div>
+				<div class="kv"><span>Type</span><strong>${esc(kindLabel(entry.kind))}</strong></div>
+				<div class="kv"><span>Amount</span><strong>${money(entryAmount(entry))}</strong></div>
+				<div class="kv"><span>Description</span><strong>${esc(entry.description || 'No description')}</strong></div>
+			</div>
+			<div class="field">
+				<label class="label" for="rev-reason">Reason code</label>
+				<select class="input" id="rev-reason" name="reasonCode">${reasonOptions()}</select>
+			</div>
+			<div class="field">
+				<label class="label" for="rev-description">Note (optional)</label>
+				<input class="input" id="rev-description" name="description" maxlength="200" placeholder="Why this entry is being reversed">
+			</div>
+			<p class="form-note">${icon('alert')} Every debit and credit is mirrored. If the original funds were already spent, the account balance can go negative.</p>`,
+		onSubmit: async (data) => {
+			const reasonCode = String(data.get('reasonCode') || '');
+			const description = String(data.get('description') || '').trim() || null;
+			const { data: reversal } = await api(`/journal-entries/${entryId}/reverse`, {
+				method: 'POST',
+				body: { reasonCode, description }
+			});
+			state.ledgerTab = 'journal';
+			state.openEntry = reversal.id;
+			state.statementId = null;
+			await refresh({ quiet: true });
+			if (location.hash !== '#/ledger') location.hash = '#/ledger';
+			toast(`Reversal ${reversal.reference} posted.`);
 		}
 	});
 }
